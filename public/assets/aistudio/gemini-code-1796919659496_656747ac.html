@@ -1,0 +1,1890 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MOSFET 选型与 WCCA 功耗评估工具 (无热阻版)</title>
+<style>
+  :root {
+    --bg: #f1f5f9;
+    --card: #ffffff;
+    --border: #cbd5e1;
+    --text: #0f172a;
+    --muted: #64748b;
+    --primary: #1d4ed8;
+    --primary-hover: #1e40af;
+    --green-bg: #dcfce7; --green-fg: #166534;
+    --yellow-bg: #fef9c3; --yellow-fg: #854d0e;
+    --red-bg: #fee2e2; --red-fg: #991b1b;
+    --blue-bg: #dbeafe; --blue-fg: #1e40af;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    background: var(--bg); color: var(--text); font-size: 13px; line-height: 1.45;
+  }
+  header {
+    background: #0f172a; color: #fff; padding: 12px 20px;
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+  }
+  header h1 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: 0.3px; }
+  header .sub { font-size: 12px; color: #94a3b8; }
+  .tabs {
+    display: flex; gap: 6px; background: #1e293b; padding: 4px; border-radius: 8px;
+  }
+  .tab-btn {
+    border: none; background: transparent; color: #cbd5e1; padding: 6px 14px;
+    border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: 500;
+  }
+  .tab-btn.active { background: var(--primary); color: #fff; }
+  main { max-width: 1440px; margin: 16px auto; padding: 0 16px 40px; }
+  .panel { display: none; }
+  .panel.active { display: block; }
+  .grid-2 { display: grid; grid-template-columns: 380px 1fr; gap: 16px; align-items: start; }
+  .grid-2-eq { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  @media (max-width: 980px) {
+    .grid-2, .grid-2-eq, .grid-3 { grid-template-columns: 1fr; }
+  }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 14px 16px; margin-bottom: 14px; box-shadow: 0 1px 2px rgba(15,23,42,0.04);
+  }
+  .card h2 {
+    margin: 0 0 10px; font-size: 14px; font-weight: 600; color: #0f172a;
+    border-bottom: 1px solid #e2e8f0; padding-bottom: 6px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .card h3 { margin: 10px 0 6px; font-size: 13px; font-weight: 600; color: #334155; }
+  .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
+  .form-grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .field { display: flex; flex-direction: column; gap: 3px; }
+  .field label { font-size: 11.5px; color: #475569; font-weight: 500; }
+  .field input, .field select, textarea {
+    border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px;
+    font-size: 12.5px; color: var(--text); background: #fff; font-family: inherit;
+  }
+  .field input:focus, .field select:focus, textarea:focus {
+    outline: none; border-color: var(--primary); box-shadow: 0 0 0 2px rgba(29,78,216,0.12);
+  }
+  textarea { width: 100%; font-family: Consolas, Menlo, monospace; font-size: 12px; resize: vertical; }
+  .btn {
+    border: 1px solid var(--border); background: #fff; color: var(--text);
+    padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 12.5px; font-weight: 500;
+    display: inline-flex; align-items: center; gap: 5px;
+  }
+  .btn:hover { background: #f8fafc; }
+  .btn-primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+  .btn-primary:hover { background: var(--primary-hover); }
+  .btn-success { background: #15803d; color: #fff; border-color: #15803d; }
+  .btn-success:hover { background: #166534; }
+  .btn-danger { color: #b91c1c; border-color: #fecaca; background: #fef2f2; }
+  .btn-sm { padding: 3px 8px; font-size: 11.5px; }
+  .row-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .badge {
+    display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 600;
+  }
+  .b-green { background: var(--green-bg); color: var(--green-fg); }
+  .b-yellow { background: var(--yellow-bg); color: var(--yellow-fg); }
+  .b-red { background: var(--red-bg); color: var(--red-fg); }
+  .b-blue { background: var(--blue-bg); color: var(--blue-fg); }
+  .kpi {
+    border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; background: #f8fafc;
+  }
+  .kpi .k-label { font-size: 11.5px; color: var(--muted); }
+  .kpi .k-val { font-size: 19px; font-weight: 700; margin: 3px 0; color: #0f172a; }
+  .kpi .k-sub { font-size: 11.5px; color: #475569; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { border: 1px solid #e2e8f0; padding: 6px 8px; text-align: right; }
+  th { background: #f8fafc; color: #334155; font-weight: 600; text-align: center; }
+  td:first-child, th:first-child { text-align: left; }
+  .table-wrap { overflow-x: auto; max-height: 440px; overflow-y: auto; }
+  .bar-stack {
+    display: flex; height: 22px; border-radius: 6px; overflow: hidden;
+    background: #e2e8f0; margin: 8px 0;
+  }
+  .bar-seg { height: 100%; transition: width 0.2s; }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11.5px; color: #475569; }
+  .legend span { display: inline-flex; align-items: center; gap: 4px; }
+  .dot { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+  .alert {
+    padding: 8px 10px; border-radius: 6px; font-size: 12px; margin-bottom: 10px;
+    border-left: 4px solid;
+  }
+  .alert-warn { background: var(--yellow-bg); color: var(--yellow-fg); border-color: #ca8a04; }
+  .alert-err { background: var(--red-bg); color: var(--red-fg); border-color: #dc2626; }
+  .alert-info { background: var(--blue-bg); color: var(--blue-fg); border-color: #2563eb; }
+  .mos-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 8px 10px; border: 1px solid #e2e8f0; border-radius: 8px; margin-bottom: 6px; cursor: pointer;
+  }
+  .mos-item.selected { border-color: var(--primary); background: #eff6ff; }
+  .svg-box { width: 100%; overflow-x: auto; }
+  .muted { color: var(--muted); font-size: 11.5px; }
+  .inline-edit { width: 78px; padding: 2px 5px; border: 1px solid #cbd5e1; border-radius: 4px; text-align: right; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>MOSFET 选型与 WCCA 功耗评估工具</h1>
+    <div class="sub">无热阻边界 · 区分 PWM 稳态 / 100% 直通 / 桥臂直通校验 · 离线多 Sheet Excel 导出</div>
+  </div>
+  <div class="tabs">
+    <button class="tab-btn active" onclick="switchTab('tab-wcca', this)">1. 工况与 WCCA 评估</button>
+    <button class="tab-btn" onclick="switchTab('tab-sweep', this)">2. 电流步进扫描 &amp; Excel</button>
+    <button class="tab-btn" onclick="switchTab('tab-lib', this)">3. MOS 器件库 &amp; AI JSON 导入</button>
+  </div>
+</header>
+
+<main>
+  <!-- ==================== TAB 1: 工况与 WCCA 评估 ==================== -->
+  <section id="tab-wcca" class="panel active">
+    <div class="grid-2">
+      <!-- 左侧：输入参数 -->
+      <div>
+        <div class="card">
+          <h2>当前评估器件</h2>
+          <div class="field">
+            <label>选择主评估 MOSFET（在“器件库”导入更多）</label>
+            <select id="activeMosSelect" onchange="onSelectActiveMos(this.value)"></select>
+          </div>
+          <div id="activeMosQuickInfo" class="muted" style="margin-top:6px;"></div>
+        </div>
+
+        <div class="card">
+          <h2>主功率与拓扑参数</h2>
+          <div class="form-grid">
+            <div class="field">
+              <label>拓扑类型</label>
+              <select id="in_topology" onchange="toggleTopologyFields(); recalcAll()">
+                <option value="THREE_PHASE_SVPWM">三相逆变器 (SVPWM/FOC)</option>
+                <option value="HALF_BRIDGE_SYNC">半桥/全桥同步整流</option>
+                <option value="SINGLE_SWITCH">单管硬开关 PWM</option>
+              </select>
+            </div>
+            <div class="field" id="wrap_bridgeSide" style="display:none;">
+              <label>半桥评估管位</label>
+              <select id="in_bridgeSide" onchange="recalcAll()">
+                <option value="HIGH_SIDE">高边管 (硬开关+吸收Qrr)</option>
+                <option value="LOW_SIDE">低边管 (同步整流+死区续流)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>母线电压 Vbus Typ (V)</label>
+              <input id="in_vbusTyp" type="number" step="0.1" value="13.5" oninput="recalcAll()" />
+            </div>
+            <div class="field">
+              <label>母线电压 Vbus Max (V)</label>
+              <input id="in_vbusMax" type="number" step="0.1" value="16.0" oninput="recalcAll()" />
+            </div>
+            <div class="field">
+              <label id="lbl_iload">负载电流 Iph_rms (A)</label>
+              <input id="in_iload" type="number" step="0.5" value="40" oninput="recalcAll()" />
+            </div>
+            <div class="field">
+              <label>PWM 开关频率 fsw (kHz)</label>
+              <input id="in_fswKhz" type="number" step="1" value="20" oninput="recalcAll()" />
+            </div>
+            <div class="field" id="wrap_duty" style="display:none;">
+              <label>占空比 D (%)</label>
+              <input id="in_dutyPct" type="number" step="1" min="0" max="100" value="50" oninput="recalcAll()" />
+            </div>
+          </div>
+          <h3>死区时间 t_dead (ns)</h3>
+          <div class="form-grid-3">
+            <div class="field">
+              <label>Typ (ns)</label>
+              <input id="in_tdeadTyp" type="number" step="10" value="500" oninput="recalcAll()" />
+            </div>
+            <div class="field">
+              <label>Max (功耗WCCA)</label>
+              <input id="in_tdeadMax" type="number" step="10" value="600" oninput="recalcAll()" />
+            </div>
+            <div class="field">
+              <label>Min (直通校验)</label>
+              <input id="in_tdeadMin" type="number" step="10" value="400" oninput="recalcAll()" />
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>栅极驱动参数 (可调电流/电阻与 Vgs)</h2>
+          <div class="form-grid">
+            <div class="field">
+              <label>驱动模式</label>
+              <select id="in_driveMode" onchange="toggleDriveFields(); recalcAll()">
+                <option value="CC">恒流驱动 (智能预驱 Idrive)</option>
+                <option value="VR">电压源 + 栅极电阻驱动</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>驱动电压 Vgs 标称 (V)</label>
+              <input id="in_vgs" type="number" step="0.5" value="10" oninput="recalcAll()" />
+            </div>
+          </div>
+          <div id="box_driveCC" class="form-grid" style="margin-top:8px;">
+            <div class="field">
+              <label>拉电流 I_source (mA)</label>
+              <input id="in_iSourceMa" type="number" step="10" value="150" oninput="recalcAll()" />
+            </div>
+            <div class="field">
+              <label>灌电流 I_sink (mA)</label>
+              <input id="in_iSinkMa" type="number" step="10" value="250" oninput="recalcAll()" />
+            </div>
+            <div class="field">
+              <label>外部栅极电阻 Rg_ext (Ω)</label>
+              <input id="in_rgExtCC" type="number" step="0.5" value="4.7" oninput="recalcAll()" />
+            </div>
+            <div class="field">
+              <label>关断下拉内阻 R_pd (Ω,米勒)</label>
+              <input id="in_rPdCC" type="number" step="0.5" value="1.5" oninput="recalcAll()" />
+            </div>
+          </div>
+          <div id="box_driveVR" class="form-grid" style="margin-top:8px; display:none;">
+            <div class="field">
+              <label>外部开通电阻 Rg_on (Ω)</label>
+              <input id="in_rgOn" type="number" step="0.5" value="10" oninput="recalcAll()" />
+            </div>
+            <div class="field">
+              <label>外部关断电阻 Rg_off (Ω)</label>
+              <input id="in_rgOff" type="number" step="0.5" value="4.7" oninput="recalcAll()" />
+            </div>
+            <div class="field">
+              <label>预驱拉电阻 Rdrv_on (Ω)</label>
+              <input id="in_rDrvOn" type="number" step="0.5" value="5" oninput="recalcAll()" />
+            </div>
+            <div class="field">
+              <label>预驱灌电阻 Rdrv_off (Ω)</label>
+              <input id="in_rDrvOff" type="number" step="0.5" value="2.5" oninput="recalcAll()" />
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>WCCA 结温与容差边界 (不计算热阻)</h2>
+          <div class="form-grid">
+            <div class="field">
+              <label>固定结温 Tj_typ (°C)</label>
+              <input id="in_tjTyp" type="number" step="5" value="25" oninput="recalcAll()" />
+            </div>
+            <div class="field">
+              <label>固定结温 Tj_max (°C)</label>
+              <input id="in_tjMax" type="number" step="5" value="150" oninput="recalcAll()" />
+            </div>
+            <div class="field">
+              <label>Vgs 电压容差 (±%)</label>
+              <input id="in_vgsTol" type="number" step="1" value="5" oninput="recalcAll()" />
+            </div>
+            <div class="field">
+              <label>驱动电流 Idrive 容差 (±%)</label>
+              <input id="in_igTol" type="number" step="1" value="15" oninput="recalcAll()" />
+            </div>
+            <div class="field">
+              <label>电阻 Rg 容差 (±%)</label>
+              <input id="in_rgTol" type="number" step="0.5" value="5" oninput="recalcAll()" />
+            </div>
+            <div class="field">
+              <label>缺失 Max 兜底倍率</label>
+              <input id="in_maxFallback" type="number" step="0.05" value="1.3" oninput="recalcAll()" />
+            </div>
+            <div class="field">
+              <label>缺失 Min 兜底倍率(直通)</label>
+              <input id="in_minFallback" type="number" step="0.05" value="0.7" oninput="recalcAll()" />
+            </div>
+            <div class="field">
+              <label>高温 Qrr 放大系数(Max)</label>
+              <input id="in_qrrHotFactor" type="number" step="0.05" value="1.2" oninput="recalcAll()" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 右侧：WCCA 计算结果 -->
+      <div>
+        <div id="wccaAlerts"></div>
+
+        <!-- 顶部核心对比卡片 -->
+        <div class="card">
+          <h2>
+            <span>核心功耗对比：PWM 稳态 vs 100% 直通（单管）</span>
+            <span id="badgeTopSummary" class="badge b-blue">实时计算</span>
+          </h2>
+          <div class="grid-3">
+            <div class="kpi">
+              <div class="k-label">PWM 稳态总功耗 (Typ / Max)</div>
+              <div class="k-val"><span id="res_pwmTyp">-</span> / <span id="res_pwmMax" style="color:#b91c1c">-</span> W</div>
+              <div class="k-sub" id="res_pwmSub">含导通+开关+死区+Qrr+Coss+管内栅极</div>
+            </div>
+            <div class="kpi">
+              <div class="k-label">100% 直通/常通功耗 (Typ / Max)</div>
+              <div class="k-val"><span id="res_bypassTyp">-</span> / <span id="res_bypassMax" style="color:#b91c1c">-</span> W</div>
+              <div class="k-sub" id="res_bypassSub">D=100%, fsw=0, 纯 I²·Rds(on)</div>
+            </div>
+            <div class="kpi">
+              <div class="k-label">预驱总栅极功耗 (Typ / Max)</div>
+              <div class="k-val"><span id="res_drvTyp">-</span> / <span id="res_drvMax">-</span> W</div>
+              <div class="k-sub" id="res_drvSub">评估预驱供电与散热（非MOS结内全额）</div>
+            </div>
+          </div>
+
+          <h3>PWM 稳态 Max 功耗占比分布</h3>
+          <div id="lossBarStack" class="bar-stack"></div>
+          <div class="legend">
+            <span><i class="dot" style="background:#2563eb"></i>导通 P_cond</span>
+            <span><i class="dot" style="background:#ea580c"></i>开关 P_sw</span>
+            <span><i class="dot" style="background:#9333ea"></i>死区体二极管 P_dead</span>
+            <span><i class="dot" style="background:#dc2626"></i>反向恢复 P_rr</span>
+            <span><i class="dot" style="background:#0891b2"></i>输出电容 P_oss</span>
+            <span><i class="dot" style="background:#64748b"></i>管内栅极 P_gate_mos</span>
+          </div>
+        </div>
+
+        <!-- 稳态与直通明细表 -->
+        <div class="card">
+          <h2>功耗分项明细表（PWM 稳态 vs 100% 直通）</h2>
+          <table>
+            <thead>
+              <tr>
+                <th>损耗分量 / 关键中间量</th>
+                <th>PWM 稳态 Typ</th>
+                <th>PWM 稳态 Max (WCCA)</th>
+                <th>Max 占比</th>
+                <th>100% 直通 Typ</th>
+                <th>100% 直通 Max</th>
+              </tr>
+            </thead>
+            <tbody id="lossDetailBody"></tbody>
+          </table>
+          <div id="gateClampNote" class="muted" style="margin-top:8px;"></div>
+        </div>
+
+        <!-- 桥臂直通 WCCA 校验 -->
+        <div class="card">
+          <h2>
+            <span>桥臂上下管直通 WCCA 安全校验（交叉最劣边界）</span>
+            <span id="stOverallBadge" class="badge b-green">PASS</span>
+          </h2>
+          <div id="stContent"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 2: 电流步进扫描 & Excel ==================== -->
+  <section id="tab-sweep" class="panel">
+    <div class="card">
+      <h2>电流步进扫描配置 &amp; 一键生成 Excel</h2>
+      <div class="form-grid" style="grid-template-columns: repeat(5, 1fr); align-items: end;">
+        <div class="field">
+          <label>起始电流 I_start (A)</label>
+          <input id="sw_start" type="number" step="1" value="5" />
+        </div>
+        <div class="field">
+          <label>终止电流 I_end (A)</label>
+          <input id="sw_end" type="number" step="1" value="80" />
+        </div>
+        <div class="field">
+          <label>步进 ΔI (A)</label>
+          <input id="sw_step" type="number" step="0.5" value="5" />
+        </div>
+        <div class="field">
+          <button class="btn btn-primary" style="width:100%; justify-content:center;" onclick="runCurrentSweep()">执行电流步进扫描</button>
+        </div>
+        <div class="field">
+          <button class="btn btn-success" style="width:100%; justify-content:center;" onclick="exportSweepToXlsx()">一键导出 Excel (.xlsx)</button>
+        </div>
+      </div>
+      <div style="margin-top:10px;">
+        <span class="muted" style="font-weight:600; color:#334155;">勾选参与对比与 Excel Sheet5 输出的 MOS（主评估管默认包含）：</span>
+        <div id="sweepCompareCheckboxes" class="row-actions" style="margin-top:6px;"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>电流-功耗扫描曲线（实线：PWM稳态 / 虚线：100%直通）</h2>
+      <div id="sweepChartBox" class="svg-box"></div>
+    </div>
+
+    <div class="card">
+      <h2>电流步进扫描结果预览（主评估器件：<span id="sweepActivePartName">-</span>）</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>电流 (A)</th>
+              <th>PWM稳态 Typ (W)</th>
+              <th>PWM稳态 Max (W)</th>
+              <th>100%直通 Typ (W)</th>
+              <th>100%直通 Max (W)</th>
+              <th>P_cond Max (W)</th>
+              <th>P_sw Max (W)</th>
+              <th>P_dead Max (W)</th>
+              <th>P_rr+oss+g Max (W)</th>
+              <th>预驱总功耗 Max (W)</th>
+            </tr>
+          </thead>
+          <tbody id="sweepTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== TAB 3: MOS 器件库 & AI JSON 导入 ==================== -->
+  <section id="tab-lib" class="panel">
+    <div class="grid-2">
+      <div>
+        <div class="card">
+          <h2>
+            <span>本地 MOS 器件库</span>
+            <button class="btn btn-sm" onclick="exportLibraryJson()">导出器件库 JSON</button>
+          </h2>
+          <div id="mosLibraryList"></div>
+        </div>
+
+        <div class="card">
+          <h2>第一步：复制 AI 规格书提取 Prompt</h2>
+          <p class="muted" style="margin:0 0 8px;">将 MOSFET PDF 规格书连同下方 Prompt 发给任意 AI，AI 会严格按本工具 Schema 输出无幻觉 JSON（缺失项自动填 null）。</p>
+          <div class="row-actions" style="margin-bottom:8px;">
+            <button class="btn btn-primary" onclick="copyAiPrompt()">一键复制 AI 提取 Prompt</button>
+            <button class="btn" onclick="loadSampleJsonToEditor()">填入模板示例 JSON</button>
+            <span id="copyHint" class="badge b-green" style="display:none;">已复制到剪贴板</span>
+          </div>
+          <textarea id="aiPromptPreview" rows="6" readonly></textarea>
+        </div>
+
+        <div class="card">
+          <h2>第二步：粘贴或拖入 AI 提取的 JSON</h2>
+          <div class="row-actions" style="margin-bottom:8px;">
+            <input type="file" id="jsonFileInput" accept=".json,application/json" onchange="handleJsonFileUpload(event)" />
+          </div>
+          <textarea id="jsonImportArea" rows="10" placeholder="在此粘贴 AI 输出的 MOSFET JSON..."></textarea>
+          <div id="importMsg" style="margin-top:6px;"></div>
+          <div class="row-actions" style="margin-top:8px;">
+            <button class="btn btn-primary" onclick="importMosJson()">校验并导入到器件库</button>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <h2>
+            <span>当前器件参数审查与微调（<span id="inspectPartName">-</span>）</span>
+            <div class="row-actions">
+              <span class="badge b-green">绿：规格书原值</span>
+              <span class="badge b-yellow">黄：自动推算兜底</span>
+              <span class="badge b-red">红：关键缺失</span>
+            </div>
+          </h2>
+          <div id="inspectAuditNote" class="alert alert-info" style="display:none;"></div>
+          <div class="table-wrap" style="max-height:680px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>参数项</th>
+                  <th>Min</th>
+                  <th>Typ</th>
+                  <th>Max</th>
+                  <th>来源状态 / 说明</th>
+                </tr>
+              </thead>
+              <tbody id="paramInspectBody"></tbody>
+            </table>
+          </div>
+          <h3>Rds(on) 离散点位表（25°C）</h3>
+          <table>
+            <thead>
+              <tr><th>Vgs (V)</th><th>Id_test (A)</th><th>Typ (mΩ)</th><th>Max (mΩ)</th></tr>
+            </thead>
+            <tbody id="rdsTableInspectBody"></tbody>
+          </table>
+          <h3>Rds(on) 温度归一化系数曲线 k(Tj)</h3>
+          <table>
+            <thead>
+              <tr><th>Tj (°C)</th><th>归一化系数 k_norm</th></tr>
+            </thead>
+            <tbody id="rdsCurveInspectBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+/* ============================================================================
+ * 1. AI 规格书提取防幻觉 Prompt & 内置示例器件库
+ * ============================================================================ */
+const AI_EXTRACTION_PROMPT = `你是一名资深汽车电子硬件工程师。请从我提供的 MOSFET PDF 规格书中提取关键电性参数，严格输出为下方 JSON 格式（只输出合法 JSON 代码块，不要输出额外解释）。
+
+【强制防幻觉规则】
+1. 规格书中未给出的数值（尤其是 min 或 max）必须严格填 null，严禁猜测或自行乘系数！
+2. 严禁修改字段名，所有数值必须严格换算为字段名后缀指定的物理单位（V、A、mOhm、Ohm、nC、pF、ns、mV_C）。
+3. rds_on_table 必须提取所有给出的 Vgs 档位（如 10V、4.5V、6V 等）在 25°C 下的 typ 与 max。
+4. rds_temp_curve 请从规格书 “Normalized On-Resistance vs. Junction Temperature” 曲线图中读取 25°C、75/85°C、125°C、150°C、175°C 的归一化倍数 k_norm；若无此图请填空数组 []。
+5. dynamic_params.test_cond 必须填写 Qg/Qgd/Qgs 对应的测试条件 Vds、Id、Vgs。
+6. 将所有未在规格书中找到而填 null 的字段路径列出在 extraction_audit.missing_fields 中。
+
+【目标 JSON 模板】
+{
+  "schema_version": "2.0.0",
+  "meta": {
+    "part_number": "型号",
+    "manufacturer": "厂商",
+    "package": "封装",
+    "channel_type": "N-Channel",
+    "vds_max_V": 40,
+    "id_max_25C_A": 120
+  },
+  "static_params": {
+    "rds_on_table": [
+      { "vgs_V": 10.0, "id_test_A": 60, "tj_test_C": 25, "typ_mOhm": 1.15, "max_mOhm": 1.40 },
+      { "vgs_V": 4.5,  "id_test_A": 60, "tj_test_C": 25, "typ_mOhm": 1.65, "max_mOhm": 2.10 }
+    ],
+    "rds_temp_curve": [
+      { "tj_C": 25, "k_norm": 1.00 },
+      { "tj_C": 85, "k_norm": 1.26 },
+      { "tj_C": 125, "k_norm": 1.48 },
+      { "tj_C": 150, "k_norm": 1.63 },
+      { "tj_C": 175, "k_norm": 1.80 }
+    ],
+    "vgs_th_V": { "min": 1.2, "typ": 1.7, "max": 2.2 },
+    "vgs_th_temp_coeff_mV_C": -4.5,
+    "vgs_plateau_V": { "min": null, "typ": 2.8, "max": null },
+    "rg_int_Ohm": { "min": null, "typ": 1.8, "max": 2.7 }
+  },
+  "dynamic_params": {
+    "test_cond": { "vds_V": 20, "id_A": 60, "vgs_V": 10 },
+    "qg_total_nC": { "min": null, "typ": 68, "max": 90 },
+    "qgs_nC":      { "min": null, "typ": 18, "max": null },
+    "qgs2_nC":     { "min": null, "typ": 7.5, "max": null },
+    "qgd_nC":      { "min": null, "typ": 14, "max": 21 },
+    "qoss_nC":     { "min": null, "typ": 52, "max": null },
+    "ciss_pF":     { "min": null, "typ": 4800, "max": 6400 },
+    "coss_pF":     { "min": null, "typ": 1200, "max": 1600 },
+    "crss_pF":     { "min": null, "typ": 95,   "max": 145 },
+    "td_on_ns":    { "min": null, "typ": 12,   "max": 20 },
+    "td_off_ns":   { "min": null, "typ": 38,   "max": 58 }
+  },
+  "body_diode": {
+    "test_cond": { "if_A": 60, "didt_A_us": 100, "vr_V": 20 },
+    "vsd_V": { "typ": 0.85, "max": 1.10 },
+    "vsd_temp_coeff_mV_C": -1.8,
+    "trr_ns": { "typ": 42, "max": null },
+    "qrr_nC": { "typ": 48, "max": null }
+  },
+  "extraction_audit": {
+    "source_pdf_name": "datasheet.pdf",
+    "missing_fields": [],
+    "notes": "补充说明"
+  }
+}`;
+
+const DEFAULT_DEVICES = [
+  {
+    schema_version: "2.0.0",
+    meta: { part_number: "IAUC120N04S6L014", manufacturer: "Infineon", package: "TDSON-8", channel_type: "N-Channel", vds_max_V: 40, id_max_25C_A: 120 },
+    static_params: {
+      rds_on_table: [
+        { vgs_V: 10.0, id_test_A: 60, tj_test_C: 25, typ_mOhm: 1.15, max_mOhm: 1.40 },
+        { vgs_V: 4.5,  id_test_A: 60, tj_test_C: 25, typ_mOhm: 1.65, max_mOhm: 2.10 }
+      ],
+      rds_temp_curve: [
+        { tj_C: 25, k_norm: 1.00 }, { tj_C: 85, k_norm: 1.26 },
+        { tj_C: 125, k_norm: 1.48 }, { tj_C: 150, k_norm: 1.63 }, { tj_C: 175, k_norm: 1.80 }
+      ],
+      vgs_th_V: { min: 1.2, typ: 1.7, max: 2.2 },
+      vgs_th_temp_coeff_mV_C: -4.5,
+      vgs_plateau_V: { min: null, typ: 2.8, max: null },
+      rg_int_Ohm: { min: null, typ: 1.8, max: 2.7 }
+    },
+    dynamic_params: {
+      test_cond: { vds_V: 20, id_A: 60, vgs_V: 10 },
+      qg_total_nC: { min: null, typ: 68, max: 90 },
+      qgs_nC:      { min: null, typ: 18, max: null },
+      qgs2_nC:     { min: null, typ: 7.5, max: null },
+      qgd_nC:      { min: null, typ: 14, max: 21 },
+      qoss_nC:     { min: null, typ: 52, max: null },
+      ciss_pF:     { min: null, typ: 4800, max: 6400 },
+      coss_pF:     { min: null, typ: 1200, max: 1600 },
+      crss_pF:     { min: null, typ: 95, max: 145 },
+      td_on_ns:    { min: null, typ: 12, max: 20 },
+      td_off_ns:   { min: null, typ: 38, max: 58 }
+    },
+    body_diode: {
+      test_cond: { if_A: 60, didt_A_us: 100, vr_V: 20 },
+      vsd_V: { typ: 0.85, max: 1.10 },
+      vsd_temp_coeff_mV_C: -1.8,
+      trr_ns: { typ: 42, max: null },
+      qrr_nC: { typ: 48, max: null }
+    },
+    extraction_audit: {
+      source_pdf_name: "Demo-IAUC120N04S6L014.pdf",
+      missing_fields: ["vgs_plateau_V.max", "qgs2_nC.max", "qrr_nC.max"],
+      notes: "内置示例器件（低Qg逻辑电平 40V 车规 MOS，可用于测试与对比）"
+    }
+  },
+  {
+    schema_version: "2.0.0",
+    meta: { part_number: "IPB180N04S4-01", manufacturer: "Infineon", package: "TO-263-3", channel_type: "N-Channel", vds_max_V: 40, id_max_25C_A: 180 },
+    static_params: {
+      rds_on_table: [
+        { vgs_V: 10.0, id_test_A: 100, tj_test_C: 25, typ_mOhm: 0.90, max_mOhm: 1.10 },
+        { vgs_V: 6.0,  id_test_A: 100, tj_test_C: 25, typ_mOhm: 1.25, max_mOhm: 1.60 }
+      ],
+      rds_temp_curve: [
+        { tj_C: 25, k_norm: 1.00 }, { tj_C: 85, k_norm: 1.28 },
+        { tj_C: 125, k_norm: 1.50 }, { tj_C: 150, k_norm: 1.66 }, { tj_C: 175, k_norm: 1.85 }
+      ],
+      vgs_th_V: { min: 2.0, typ: 3.0, max: 4.0 },
+      vgs_th_temp_coeff_mV_C: -5.0,
+      vgs_plateau_V: { min: null, typ: 4.6, max: null },
+      rg_int_Ohm: { min: null, typ: 1.4, max: 2.2 }
+    },
+    dynamic_params: {
+      test_cond: { vds_V: 32, id_A: 100, vgs_V: 10 },
+      qg_total_nC: { min: null, typ: 145, max: 190 },
+      qgs_nC:      { min: null, typ: 44, max: null },
+      qgs2_nC:     { min: null, typ: null, max: null },
+      qgd_nC:      { min: null, typ: 34, max: 52 },
+      qoss_nC:     { min: null, typ: 92, max: null },
+      ciss_pF:     { min: null, typ: 9600, max: 12500 },
+      coss_pF:     { min: null, typ: 2100, max: 2800 },
+      crss_pF:     { min: null, typ: 155, max: 240 },
+      td_on_ns:    { min: null, typ: 22, max: 35 },
+      td_off_ns:   { min: null, typ: 64, max: 95 }
+    },
+    body_diode: {
+      test_cond: { if_A: 100, didt_A_us: 100, vr_V: 20 },
+      vsd_V: { typ: 0.88, max: 1.15 },
+      vsd_temp_coeff_mV_C: -1.8,
+      trr_ns: { typ: 58, max: null },
+      qrr_nC: { typ: 95, max: null }
+    },
+    extraction_audit: {
+      source_pdf_name: "Demo-IPB180N04S4-01.pdf",
+      missing_fields: ["qgs2_nC.typ", "qgs2_nC.max", "qrr_nC.max"],
+      notes: "内置示例器件（超低Rds但较大Qg，展示导通 vs 开关权衡；qgs2故意留空演示黄色兜底推算）"
+    }
+  }
+];
+
+const STORAGE_KEY = "mosfet_wcca_devices_v2";
+let devices = [];
+let activeMosIdx = 0;
+let compareIndices = new Set([0, 1]);
+let lastSweepCache = null;
+
+function loadDevices() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        devices = parsed;
+        return;
+      }
+    }
+  } catch (e) {}
+  devices = JSON.parse(JSON.stringify(DEFAULT_DEVICES));
+  saveDevices();
+}
+
+function saveDevices() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(devices)); } catch (e) {}
+}
+
+/* ============================================================================
+ * 2. 参数解析、插值与缺失值兜底（区分 绿/黄/红 置信度）
+ * ============================================================================ */
+function isNum(v) { return typeof v === "number" && Number.isFinite(v); }
+
+function resolveTriplet(obj, maxFallback, minFallback, defaultTyp = null) {
+  const rawMin = obj && isNum(obj.min) ? obj.min : null;
+  const rawTyp = obj && isNum(obj.typ) ? obj.typ : null;
+  const rawMax = obj && isNum(obj.max) ? obj.max : null;
+
+  const typ = rawTyp !== null ? rawTyp : (rawMax !== null ? rawMax / maxFallback : defaultTyp);
+  const max = rawMax !== null ? rawMax : (typ !== null ? typ * maxFallback : null);
+  const min = rawMin !== null ? rawMin : (typ !== null ? typ * minFallback : null);
+
+  return {
+    min, typ, max,
+    srcMin: rawMin !== null ? "orig" : (min !== null ? "derived" : "missing"),
+    srcTyp: rawTyp !== null ? "orig" : (typ !== null ? "derived" : "missing"),
+    srcMax: rawMax !== null ? "orig" : (max !== null ? "derived" : "missing")
+  };
+}
+
+function resolveMosParams(mos, cfg) {
+  const s = mos.static_params || {};
+  const d = mos.dynamic_params || {};
+  const b = mos.body_diode || {};
+  const fMax = cfg.maxFallback;
+  const fMin = cfg.minFallback;
+
+  const vth = resolveTriplet(s.vgs_th_V, 1.25, 0.75, 2.0);
+  const vplRawTyp = s.vgs_plateau_V && isNum(s.vgs_plateau_V.typ) ? s.vgs_plateau_V.typ : null;
+  const vplFallbackTyp = vth.typ !== null ? vth.typ + 1.2 : 3.2;
+  const vpl = resolveTriplet(s.vgs_plateau_V, 1.2, 0.85, vplFallbackTyp);
+  if (vplRawTyp === null) vpl.srcTyp = "derived";
+
+  const rgInt = resolveTriplet(s.rg_int_Ohm, fMax, fMin, 1.5);
+  const qg = resolveTriplet(d.qg_total_nC, fMax, fMin, null);
+  const qgs = resolveTriplet(d.qgs_nC, fMax, fMin, qg.typ ? qg.typ * 0.25 : null);
+
+  // Qgs2 兜底推算：Qgs * (Vpl - Vth) / Vpl
+  let qgs2DerivedTyp = null;
+  if (qgs.typ !== null) {
+    if (vpl.typ !== null && vth.typ !== null && vpl.typ > vth.typ) {
+      qgs2DerivedTyp = qgs.typ * (vpl.typ - vth.typ) / vpl.typ;
+    } else {
+      qgs2DerivedTyp = qgs.typ * 0.45;
+    }
+  }
+  const qgs2 = resolveTriplet(d.qgs2_nC, fMax, fMin, qgs2DerivedTyp);
+  const qgd = resolveTriplet(d.qgd_nC, fMax, fMin, null);
+  const qoss = resolveTriplet(d.qoss_nC, fMax, fMin, 0);
+  const ciss = resolveTriplet(d.ciss_pF, fMax, fMin, null);
+  const coss = resolveTriplet(d.coss_pF, fMax, fMin, 0);
+  const crss = resolveTriplet(d.crss_pF, fMax, fMin, null);
+  const tdOn = resolveTriplet(d.td_on_ns, fMax, 0.5, 10);
+  const tdOff = resolveTriplet(d.td_off_ns, fMax, fMin, 30);
+
+  const vsd = resolveTriplet(b.vsd_V, 1.25, 0.8, 0.9);
+  const qrr = resolveTriplet(b.qrr_nC, fMax, fMin, 0);
+  const trr = resolveTriplet(b.trr_ns, fMax, fMin, 0);
+
+  const vthTc = isNum(s.vgs_th_temp_coeff_mV_C) ? s.vgs_th_temp_coeff_mV_C : -4.5;
+  const vsdTc = isNum(b.vsd_temp_coeff_mV_C) ? b.vsd_temp_coeff_mV_C : -1.8;
+
+  const missingCritical = [];
+  if (!Array.isArray(s.rds_on_table) || s.rds_on_table.length === 0) missingCritical.push("static_params.rds_on_table");
+  if (qgd.typ === null) missingCritical.push("dynamic_params.qgd_nC");
+  if (qg.typ === null) missingCritical.push("dynamic_params.qg_total_nC");
+
+  return {
+    vth, vpl, rgInt, qg, qgs, qgs2, qgd, qoss, ciss, coss, crss, tdOn, tdOff, vsd, qrr, trr,
+    vthTc, vsdTc,
+    vthTcSrc: isNum(s.vgs_th_temp_coeff_mV_C) ? "orig" : "derived",
+    vsdTcSrc: isNum(b.vsd_temp_coeff_mV_C) ? "orig" : "derived",
+    hasTempCurve: Array.isArray(s.rds_temp_curve) && s.rds_temp_curve.length >= 2,
+    testCondDyn: {
+      vds_V: d.test_cond && isNum(d.test_cond.vds_V) ? d.test_cond.vds_V : 20,
+      id_A: d.test_cond && isNum(d.test_cond.id_A) ? d.test_cond.id_A : 50,
+      vgs_V: d.test_cond && isNum(d.test_cond.vgs_V) ? d.test_cond.vgs_V : 10
+    },
+    testCondDiode: {
+      if_A: b.test_cond && isNum(b.test_cond.if_A) ? b.test_cond.if_A : 50
+    },
+    missingCritical
+  };
+}
+
+function interpRds25mOhm(rdsTable, vgs, mode) {
+  const rows = (rdsTable || [])
+    .filter(r => isNum(r.vgs_V) && (isNum(r.typ_mOhm) || isNum(r.max_mOhm)))
+    .map(r => ({
+      vgs: r.vgs_V,
+      val: mode === "max"
+        ? (isNum(r.max_mOhm) ? r.max_mOhm : r.typ_mOhm * 1.3)
+        : (isNum(r.typ_mOhm) ? r.typ_mOhm : r.max_mOhm / 1.3)
+    }))
+    .sort((a, b) => a.vgs - b.vgs);
+
+  if (rows.length === 0) return { mOhm: NaN, warning: "缺少 Rds(on) 数据表" };
+  if (rows.length === 1) {
+    const warn = vgs < rows[0].vgs - 0.5 ? `当前 Vgs=${vgs.toFixed(2)}V 低于规格书唯一测试点 ${rows[0].vgs}V，Rds(on) 可能偏低估` : null;
+    return { mOhm: rows[0].val, warning: warn };
+  }
+  if (vgs >= rows[rows.length - 1].vgs) {
+    return { mOhm: rows[rows.length - 1].val, warning: null };
+  }
+  if (vgs <= rows[0].vgs) {
+    const slope = (rows[1].val - rows[0].val) / (rows[1].vgs - rows[0].vgs); // usually negative
+    const extrap = Math.max(rows[0].val, rows[0].val + slope * (vgs - rows[0].vgs));
+    return {
+      mOhm: extrap,
+      warning: `Vgs=${vgs.toFixed(2)}V 低于规格书最低表征电压 ${rows[0].vgs}V，已按线性保守外推`
+    };
+  }
+  for (let i = 0; i < rows.length - 1; i++) {
+    if (vgs >= rows[i].vgs && vgs <= rows[i + 1].vgs) {
+      const t = (vgs - rows[i].vgs) / (rows[i + 1].vgs - rows[i].vgs);
+      return { mOhm: rows[i].val + t * (rows[i + 1].val - rows[i].val), warning: null };
+    }
+  }
+  return { mOhm: rows[0].val, warning: null };
+}
+
+function interpTempFactor(curve, tj) {
+  if (!Array.isArray(curve) || curve.length < 2) {
+    return { k: Math.pow(1.0045, tj - 25), derived: true };
+  }
+  const pts = curve.filter(p => isNum(p.tj_C) && isNum(p.k_norm)).sort((a, b) => a.tj_C - b.tj_C);
+  if (pts.length < 2) return { k: Math.pow(1.0045, tj - 25), derived: true };
+  if (tj <= pts[0].tj_C) {
+    const s = (pts[1].k_norm - pts[0].k_norm) / (pts[1].tj_C - pts[0].tj_C);
+    return { k: Math.max(0.5, pts[0].k_norm + s * (tj - pts[0].tj_C)), derived: false };
+  }
+  if (tj >= pts[pts.length - 1].tj_C) {
+    const n = pts.length;
+    const s = (pts[n - 1].k_norm - pts[n - 2].k_norm) / (pts[n - 1].tj_C - pts[n - 2].tj_C);
+    return { k: pts[n - 1].k_norm + s * (tj - pts[n - 1].tj_C), derived: false };
+  }
+  for (let i = 0; i < pts.length - 1; i++) {
+    if (tj >= pts[i].tj_C && tj <= pts[i + 1].tj_C) {
+      const t = (tj - pts[i].tj_C) / (pts[i + 1].tj_C - pts[i].tj_C);
+      return { k: pts[i].k_norm + t * (pts[i + 1].k_norm - pts[i].k_norm), derived: false };
+    }
+  }
+  return { k: 1.0, derived: false };
+}
+
+/* ============================================================================
+ * 3. 核心物理计算引擎：栅极驱动 + PWM稳态 + 100%直通 + 桥臂直通WCCA
+ * ============================================================================ */
+function readInputs() {
+  const num = (id, def = 0) => {
+    const v = parseFloat(document.getElementById(id).value);
+    return Number.isFinite(v) ? v : def;
+  };
+  return {
+    topology: document.getElementById("in_topology").value,
+    bridgeSide: document.getElementById("in_bridgeSide").value,
+    vbusTyp: Math.max(0.1, num("in_vbusTyp", 13.5)),
+    vbusMax: Math.max(0.1, num("in_vbusMax", 16.0)),
+    iload: Math.max(0, num("in_iload", 40)),
+    fswHz: Math.max(0, num("in_fswKhz", 20)) * 1000,
+    duty: Math.min(1, Math.max(0, num("in_dutyPct", 50) / 100)),
+    tdeadTypNs: Math.max(0, num("in_tdeadTyp", 500)),
+    tdeadMaxNs: Math.max(0, num("in_tdeadMax", 600)),
+    tdeadMinNs: Math.max(0, num("in_tdeadMin", 400)),
+    driveMode: document.getElementById("in_driveMode").value,
+    vgs: Math.max(1, num("in_vgs", 10)),
+    iSourceA: Math.max(0.005, num("in_iSourceMa", 150) / 1000),
+    iSinkA: Math.max(0.005, num("in_iSinkMa", 250) / 1000),
+    rgExtCC: Math.max(0, num("in_rgExtCC", 4.7)),
+    rPdCC: Math.max(0, num("in_rPdCC", 1.5)),
+    rgOn: Math.max(0, num("in_rgOn", 10)),
+    rgOff: Math.max(0, num("in_rgOff", 4.7)),
+    rDrvOn: Math.max(0, num("in_rDrvOn", 5)),
+    rDrvOff: Math.max(0, num("in_rDrvOff", 2.5)),
+    tjTyp: num("in_tjTyp", 25),
+    tjMax: num("in_tjMax", 150),
+    vgsTol: Math.max(0, num("in_vgsTol", 5)) / 100,
+    igTol: Math.max(0, num("in_igTol", 15)) / 100,
+    rgTol: Math.max(0, num("in_rgTol", 5)) / 100,
+    maxFallback: Math.max(1, num("in_maxFallback", 1.3)),
+    minFallback: Math.min(1, Math.max(0.1, num("in_minFallback", 0.7))),
+    qrrHotFactor: Math.max(1, num("in_qrrHotFactor", 1.2))
+  };
+}
+
+function calcGateCurrents(p, cfg, mode) {
+  // mode: 'typ' | 'maxLoss' (最慢开关) | 'fastTurnOn' (最快开通用于米勒直通)
+  const vgsEff = mode === "maxLoss" ? cfg.vgs * (1 - cfg.vgsTol)
+    : mode === "fastTurnOn" ? cfg.vgs * (1 + cfg.vgsTol) : cfg.vgs;
+  const vplEff = mode === "maxLoss" ? p.vpl.max : mode === "fastTurnOn" ? p.vpl.min : p.vpl.typ;
+  const rgIntEff = mode === "maxLoss" ? p.rgInt.max : mode === "fastTurnOn" ? p.rgInt.min : p.rgInt.typ;
+
+  let iOnEff = 0.01, iOffEff = 0.01, clampedOn = false, clampedOff = false;
+  let rTotOn = 1, rTotOff = 1, vgsTooLow = false;
+
+  const dvOn = vgsEff - vplEff;
+  if (dvOn <= 0.1) vgsTooLow = true;
+
+  if (cfg.driveMode === "CC") {
+    const rgExt = mode === "maxLoss" ? cfg.rgExtCC * (1 + cfg.rgTol)
+      : mode === "fastTurnOn" ? cfg.rgExtCC * (1 - cfg.rgTol) : cfg.rgExtCC;
+    rTotOn = Math.max(0.1, rgIntEff + rgExt);
+    rTotOff = Math.max(0.1, rgIntEff + rgExt);
+
+    const iSrcSet = mode === "maxLoss" ? cfg.iSourceA * (1 - cfg.igTol)
+      : mode === "fastTurnOn" ? cfg.iSourceA * (1 + cfg.igTol) : cfg.iSourceA;
+    const iSnkSet = mode === "maxLoss" ? cfg.iSinkA * (1 - cfg.igTol)
+      : mode === "fastTurnOn" ? cfg.iSinkA * (1 + cfg.igTol) : cfg.iSinkA;
+
+    const iOnPhys = Math.max(0.005, Math.max(0.1, dvOn) / rTotOn);
+    const iOffPhys = Math.max(0.005, Math.max(0.1, vplEff) / rTotOff);
+
+    clampedOn = iSrcSet > iOnPhys;
+    clampedOff = iSnkSet > iOffPhys;
+    iOnEff = Math.min(iSrcSet, iOnPhys);
+    iOffEff = Math.min(iSnkSet, iOffPhys);
+  } else {
+    const kR = mode === "maxLoss" ? (1 + cfg.rgTol) : mode === "fastTurnOn" ? (1 - cfg.rgTol) : 1;
+    rTotOn = Math.max(0.1, rgIntEff + cfg.rgOn * kR + cfg.rDrvOn * kR);
+    rTotOff = Math.max(0.1, rgIntEff + cfg.rgOff * kR + cfg.rDrvOff * kR);
+    iOnEff = Math.max(0.005, Math.max(0.1, dvOn) / rTotOn);
+    iOffEff = Math.max(0.005, Math.max(0.1, vplEff) / rTotOff);
+  }
+
+  return { vgsEff, vplEff, rgIntEff, iOnEff, iOffEff, clampedOn, clampedOff, rTotOn, rTotOff, vgsTooLow };
+}
+
+function solveSingleChannel(mos, p, cfg, iload, channel) {
+  const isMax = channel === "max";
+  const tj = isMax ? cfg.tjMax : cfg.tjTyp;
+  const vbus = isMax ? cfg.vbusMax : cfg.vbusTyp;
+  const tdeadS = (isMax ? cfg.tdeadMaxNs : cfg.tdeadTypNs) * 1e-9;
+  const gd = calcGateCurrents(p, cfg, isMax ? "maxLoss" : "typ");
+
+  // 1. Rds(on) 经 Vgs 插值与温度系数修正
+  const rds25 = interpRds25mOhm(mos.static_params.rds_on_table, gd.vgsEff, channel);
+  const kTemp = interpTempFactor(mos.static_params.rds_temp_curve, tj);
+  const rdsOhm = (rds25.mOhm * 1e-3) * kTemp.k;
+
+  // 2. 100% 直通模式 (D=100%, fsw=0)
+  const pBypass = iload * iload * rdsOhm;
+
+  // 3. PWM 稳态模式：按拓扑分配电流与换流系数
+  const deadDuty = Math.min(0.95, 2 * tdeadS * cfg.fswHz);
+  let iRms = 0, iSwAvg = 0, iDeadAvg = 0, kComm = 0, kDead = 0, kRr = 0, kOss = 0;
+
+  if (cfg.topology === "SINGLE_SWITCH") {
+    iRms = iload * Math.sqrt(cfg.duty);
+    iSwAvg = iload;
+    kComm = 1; kDead = 0; kRr = 0; kOss = 1;
+  } else if (cfg.topology === "HALF_BRIDGE_SYNC") {
+    if (cfg.bridgeSide === "HIGH_SIDE") {
+      const dEff = Math.max(0, cfg.duty - deadDuty);
+      iRms = iload * Math.sqrt(dEff);
+      iSwAvg = iload;
+      kComm = 1; kDead = 0; kRr = 1; kOss = 1;
+    } else {
+      const dEff = Math.max(0, (1 - cfg.duty) - deadDuty);
+      iRms = iload * Math.sqrt(dEff);
+      iDeadAvg = iload;
+      kComm = 0; kDead = 1; kRr = 0; kOss = 0;
+    }
+  } else {
+    // THREE_PHASE_SVPWM：每个管子对称分摊半周导通、半周硬开关、半周体二极管续流
+    iRms = (iload / Math.SQRT2) * Math.sqrt(Math.max(0, 1 - deadDuty));
+    const iHalfAvg = (Math.SQRT2 / Math.PI) * iload; // 已经对完整电周期 2π 平均
+    iSwAvg = iHalfAvg;
+    iDeadAvg = iHalfAvg;
+    kComm = 1;   // iHalfAvg 已含 0.5 周期因子
+    kDead = 1;   // iHalfAvg 已含 0.5 周期因子
+    kRr = 0.5;   // 仅在硬开关半周期发生对管反向恢复
+    kOss = 0.5;  // 仅在硬开关半周期发生 Coss 放电
+  }
+
+  const pCond = iRms * iRms * rdsOhm;
+
+  // 开关交叠损耗 (电荷法)
+  const vRatio = Math.sqrt(Math.max(0.05, vbus / p.testCondDyn.vds_V));
+  const qgdEffNc = (isMax ? p.qgd.max : p.qgd.typ) * vRatio;
+  const qgs2Nc = isMax ? p.qgs2.max : p.qgs2.typ;
+  // nC / A = ns
+  const tOnNs = (qgs2Nc + qgdEffNc) / gd.iOnEff;
+  const tOffNs = (qgdEffNc + qgs2Nc) / gd.iOffEff;
+  const tSwTotS = (tOnNs + tOffNs) * 1e-9;
+  const pSw = 0.5 * vbus * iSwAvg * tSwTotS * cfg.fswHz * kComm;
+
+  // 死区体二极管损耗
+  const vsd25 = isMax ? p.vsd.max : p.vsd.typ;
+  const vsdTj = Math.max(0.25, vsd25 + (p.vsdTc / 1000) * (tj - 25));
+  const pDead = vsdTj * iDeadAvg * (2 * tdeadS) * cfg.fswHz * kDead;
+
+  // 反向恢复损耗
+  const qrrBaseNc = isMax ? p.qrr.max : p.qrr.typ;
+  const iRefRr = cfg.topology === "THREE_PHASE_SVPWM" ? (2 * Math.SQRT2 / Math.PI) * iload : iload;
+  const iScaleRr = iRefRr > 0 ? Math.sqrt(iRefRr / Math.max(1, p.testCondDiode.if_A)) : 0;
+  const qrrEffC = qrrBaseNc * 1e-9 * iScaleRr * (isMax ? cfg.qrrHotFactor : 1.0);
+  const pRr = qrrEffC * vbus * cfg.fswHz * kRr;
+
+  // 输出电容损耗
+  const qossEffC = (isMax ? p.qoss.max : p.qoss.typ) * 1e-9 * vRatio;
+  const pOss = 0.5 * qossEffC * vbus * cfg.fswHz * kOss;
+
+  // 栅极驱动损耗（拆分预驱总计 vs MOS 管内 Rg_int 发热）
+  const qgEffC = (isMax ? p.qg.max : p.qg.typ) * 1e-9 * (gd.vgsEff / p.testCondDyn.vgs_V);
+  const pGateTotal = qgEffC * gd.vgsEff * cfg.fswHz;
+  let pGateMos = 0;
+  if (cfg.driveMode === "CC") {
+    const eIntCc = qgEffC * gd.rgIntEff * (gd.iOnEff + gd.iOffEff);
+    const eIntVrCap = qgEffC * gd.vgsEff * (gd.rgIntEff / gd.rTotOn);
+    pGateMos = Math.min(eIntCc, eIntVrCap) * cfg.fswHz;
+  } else {
+    const rAvg = 0.5 * (gd.rTotOn + gd.rTotOff);
+    pGateMos = pGateTotal * (gd.rgIntEff / Math.max(0.1, rAvg));
+  }
+
+  const pPwmTotal = pCond + pSw + pDead + pRr + pOss + pGateMos;
+
+  return {
+    tj, vbus, rdsOhm, rdsWarn: rds25.warning, kTempDerived: kTemp.derived,
+    gd, tOnNs, tOffNs, vsdTj,
+    pBypass, pPwmTotal, pGateTotal,
+    parts: { pCond, pSw, pDead, pRr, pOss, pGateMos }
+  };
+}
+
+function calcShootThroughWcca(mos, p, cfg) {
+  if (cfg.topology === "SINGLE_SWITCH") {
+    return { applicable: false, overall: "N/A", note: "单管硬开关拓扑无互补上下管桥臂，不适用桥臂直通校验。" };
+  }
+
+  // 1) 时序硬直通校验：关断管最慢关断 vs 对管最快开通延迟
+  const gdSlow = calcGateCurrents(p, cfg, "maxLoss");
+  const vRatioMax = Math.sqrt(Math.max(0.05, cfg.vbusMax / p.testCondDyn.vds_V));
+  const qgdMaxEffNc = p.qgd.max * vRatioMax;
+  const tOffMaxNs = p.tdOff.max + (qgdMaxEffNc + p.qgs2.max) / gdSlow.iOffEff;
+  const tOnMinNs = p.tdOn.min;
+  const tMarginNs = cfg.tdeadMinNs - (tOffMaxNs - tOnMinNs);
+  const timingStatus = tMarginNs <= 0 ? "FAIL" : (tMarginNs < 50 ? "WARN" : "PASS");
+
+  // 2) 米勒 dv/dt 寄生直通校验：对管最快开通 vs 关断管高温最小阈值 & 最大下拉阻抗
+  const gdFast = calcGateCurrents(p, cfg, "fastTurnOn");
+  const qgdMinEffNc = p.qgd.min * vRatioMax;
+  const tVfMinNs = Math.max(1.0, qgdMinEffNc / gdFast.iOnEff);
+  const dvdtMaxVns = cfg.vbusMax / tVfMinNs;
+
+  const rPullMax = cfg.driveMode === "CC"
+    ? p.rgInt.max + cfg.rgExtCC * (1 + cfg.rgTol) + cfg.rPdCC * (1 + cfg.rgTol)
+    : p.rgInt.max + cfg.rgOff * (1 + cfg.rgTol) + cfg.rDrvOff * (1 + cfg.rgTol);
+
+  let millerStatus = "N/A", vMiller = NaN, vThWorst = NaN, vMargin = NaN, millerNote = "";
+  if (p.crss.max !== null && p.ciss.min !== null && p.ciss.min > 0) {
+    // 单位换算：Ω * pF * (V/ns) = 1e-3 V;  Ω * pF = 1e-3 ns
+    const tauNs = Math.max(0.01, rPullMax * p.ciss.min * 1e-3);
+    const vSs = rPullMax * p.crss.max * 1e-3 * dvdtMaxVns;
+    vMiller = vSs * (1 - Math.exp(-tVfMinNs / tauNs));
+    vThWorst = Math.max(0.2, p.vth.min + (p.vthTc / 1000) * (cfg.tjMax - 25));
+    vMargin = vThWorst - vMiller;
+    millerStatus = vMargin <= 0 ? "FAIL" : (vMargin < 0.3 ? "WARN" : "PASS");
+  } else {
+    millerStatus = "WARN";
+    millerNote = "缺少 Crss 或 Ciss 参数，无法完成米勒 dv/dt 校验";
+  }
+
+  let overall = "PASS";
+  if (timingStatus === "FAIL" || millerStatus === "FAIL") overall = "FAIL";
+  else if (timingStatus === "WARN" || millerStatus === "WARN") overall = "WARN";
+
+  return {
+    applicable: true, overall,
+    timingStatus, tOffMaxNs, tOnMinNs, tDeadMinNs: cfg.tdeadMinNs, tMarginNs,
+    millerStatus, tVfMinNs, dvdtMaxVns, rPullMax, vMiller, vThWorst, vMargin, millerNote
+  };
+}
+
+function evaluateDevice(mos, cfg, iloadOverride = null) {
+  const iload = iloadOverride !== null ? iloadOverride : cfg.iload;
+  const p = resolveMosParams(mos, cfg);
+  if (p.missingCritical.length > 0) {
+    return { error: `关键参数缺失，已拦截计算：${p.missingCritical.join(", ")}`, p };
+  }
+  const typ = solveSingleChannel(mos, p, cfg, iload, "typ");
+  const max = solveSingleChannel(mos, p, cfg, iload, "max");
+  const st = calcShootThroughWcca(mos, p, cfg);
+  return { error: null, p, typ, max, st };
+}
+
+/* ============================================================================
+ * 4. UI 渲染与交互
+ * ============================================================================ */
+function switchTab(id, btn) {
+  document.querySelectorAll(".panel").forEach(el => el.classList.remove("active"));
+  document.querySelectorAll(".tab-btn").forEach(el => el.classList.remove("active"));
+  document.getElementById(id).classList.add("active");
+  btn.classList.add("active");
+  if (id === "tab-sweep") runCurrentSweep();
+  if (id === "tab-lib") renderLibraryPanel();
+}
+
+function toggleTopologyFields() {
+  const topo = document.getElementById("in_topology").value;
+  document.getElementById("wrap_bridgeSide").style.display = topo === "HALF_BRIDGE_SYNC" ? "flex" : "none";
+  document.getElementById("wrap_duty").style.display = topo === "THREE_PHASE_SVPWM" ? "none" : "flex";
+  document.getElementById("lbl_iload").textContent = topo === "THREE_PHASE_SVPWM" ? "相电流有效值 Iph_rms (A)" : "直流负载电流 Id (A)";
+}
+
+function toggleDriveFields() {
+  const mode = document.getElementById("in_driveMode").value;
+  document.getElementById("box_driveCC").style.display = mode === "CC" ? "grid" : "none";
+  document.getElementById("box_driveVR").style.display = mode === "VR" ? "grid" : "none";
+}
+
+function populateActiveMosSelect() {
+  const sel = document.getElementById("activeMosSelect");
+  sel.innerHTML = devices.map((d, i) =>
+    `<option value="${i}" ${i === activeMosIdx ? "selected" : ""}>${d.meta.part_number} (${d.meta.manufacturer || "-"} · ${d.meta.vds_max_V || "?"}V)</option>`
+  ).join("");
+  const cur = devices[activeMosIdx];
+  document.getElementById("activeMosQuickInfo").textContent =
+    `封装: ${cur.meta.package || "-"} | Vds_max: ${cur.meta.vds_max_V}V | Id_25C: ${cur.meta.id_max_25C_A}A`;
+}
+
+function onSelectActiveMos(idxStr) {
+  activeMosIdx = parseInt(idxStr, 10) || 0;
+  compareIndices.add(activeMosIdx);
+  populateActiveMosSelect();
+  recalcAll();
+  renderLibraryPanel();
+}
+
+function fmt(n, d = 3) { return Number.isFinite(n) ? n.toFixed(d) : "-"; }
+
+function badgeHtml(status) {
+  const cls = status === "PASS" ? "b-green" : status === "WARN" ? "b-yellow" : status === "FAIL" ? "b-red" : "b-blue";
+  return `<span class="badge ${cls}">${status}</span>`;
+}
+
+function recalcAll() {
+  const cfg = readInputs();
+  const mos = devices[activeMosIdx];
+  const res = evaluateDevice(mos, cfg);
+  const alertsEl = document.getElementById("wccaAlerts");
+  const warnings = [];
+
+  if (res.error) {
+    alertsEl.innerHTML = `<div class="alert alert-err">${res.error}</div>`;
+    return;
+  }
+
+  if (cfg.vbusMax > mos.meta.vds_max_V) {
+    warnings.push(`母线最大电压 Vbus_max (${cfg.vbusMax}V) 超出器件额定耐压 Vds_max (${mos.meta.vds_max_V}V)！`);
+  }
+  if (res.max.gd.vgsTooLow) {
+    warnings.push(`WCCA 最劣驱动电压 Vgs_min (${res.max.gd.vgsEff.toFixed(2)}V) 接近或低于米勒平台 (${res.max.gd.vplEff.toFixed(2)}V)，MOS 无法可靠完全导通！`);
+  }
+  if (res.max.rdsWarn) warnings.push(res.max.rdsWarn);
+  if (res.max.kTempDerived) warnings.push("规格书未提供 Rds(on) 温度曲线，已使用经验兜底公式 (1.0045^(Tj-25)) 推算，建议补录。");
+
+  alertsEl.innerHTML = warnings.map(w => `<div class="alert alert-warn">${w}</div>`).join("");
+
+  // KPI 卡片
+  document.getElementById("res_pwmTyp").textContent = fmt(res.typ.pPwmTotal, 3);
+  document.getElementById("res_pwmMax").textContent = fmt(res.max.pPwmTotal, 3);
+  document.getElementById("res_bypassTyp").textContent = fmt(res.typ.pBypass, 3);
+  document.getElementById("res_bypassMax").textContent = fmt(res.max.pBypass, 3);
+  document.getElementById("res_drvTyp").textContent = fmt(res.typ.pGateTotal, 3);
+  document.getElementById("res_drvMax").textContent = fmt(res.max.pGateTotal, 3);
+
+  // 堆叠条
+  const mp = res.max.parts;
+  const tot = Math.max(1e-9, res.max.pPwmTotal);
+  const segs = [
+    { v: mp.pCond, c: "#2563eb", name: "导通" },
+    { v: mp.pSw, c: "#ea580c", name: "开关" },
+    { v: mp.pDead, c: "#9333ea", name: "死区" },
+    { v: mp.pRr, c: "#dc2626", name: "反向恢复" },
+    { v: mp.pOss, c: "#0891b2", name: "Coss" },
+    { v: mp.pGateMos, c: "#64748b", name: "管内栅极" }
+  ];
+  document.getElementById("lossBarStack").innerHTML = segs.map(s =>
+    `<div class="bar-seg" style="width:${(s.v / tot * 100).toFixed(2)}%; background:${s.c}" title="${s.name}: ${fmt(s.v,3)}W (${(s.v/tot*100).toFixed(1)}%)"></div>`
+  ).join("");
+
+  // 分项明细表
+  const tp = res.typ.parts;
+  const rows = [
+    ["导通损耗 P_cond (W)", tp.pCond, mp.pCond, res.typ.pBypass, res.max.pBypass],
+    ["开关交叠损耗 P_sw (W)", tp.pSw, mp.pSw, 0, 0],
+    ["死区体二极管损耗 P_dead (W)", tp.pDead, mp.pDead, 0, 0],
+    ["反向恢复损耗 P_rr (W)", tp.pRr, mp.pRr, 0, 0],
+    ["输出电容损耗 P_oss (W)", tp.pOss, mp.pOss, 0, 0],
+    ["管内栅极损耗 P_gate_mos (W)", tp.pGateMos, mp.pGateMos, 0, 0],
+    ["单管总发热功耗 P_total (W)", res.typ.pPwmTotal, res.max.pPwmTotal, res.typ.pBypass, res.max.pBypass, true],
+    ["等效 Rds(on)(Vgs,Tj) (mΩ)", res.typ.rdsOhm * 1000, res.max.rdsOhm * 1000, res.typ.rdsOhm * 1000, res.max.rdsOhm * 1000, false, true],
+    ["开关时间 t_on / t_off (ns)", `${fmt(res.typ.tOnNs,1)} / ${fmt(res.typ.tOffNs,1)}`, `${fmt(res.max.tOnNs,1)} / ${fmt(res.max.tOffNs,1)}`, "-", "-", false, true]
+  ];
+  document.getElementById("lossDetailBody").innerHTML = rows.map(r => {
+    const bold = r[5] ? "font-weight:700; background:#f8fafc;" : "";
+    const pct = (!r[6] && typeof r[2] === "number") ? `${(r[2] / tot * 100).toFixed(1)}%` : "-";
+    const f = v => typeof v === "number" ? fmt(v, 3) : v;
+    return `<tr style="${bold}">
+      <td>${r[0]}</td><td>${f(r[1])}</td><td>${f(r[2])}</td><td>${pct}</td><td>${f(r[3])}</td><td>${f(r[4])}</td>
+    </tr>`;
+  }).join("");
+
+  const clampInfo = cfg.driveMode === "CC"
+    ? `恒流驱动有效电流 (Max通道): Ig_on_eff = ${(res.max.gd.iOnEff*1000).toFixed(1)} mA${res.max.gd.clampedOn ? " [已受Rg物理钳位]" : ""}，Ig_off_eff = ${(res.max.gd.iOffEff*1000).toFixed(1)} mA${res.max.gd.clampedOff ? " [已受Rg物理钳位]" : ""}`
+    : `电阻驱动有效电流 (Max通道): Ig_on_eff = ${(res.max.gd.iOnEff*1000).toFixed(1)} mA，Ig_off_eff = ${(res.max.gd.iOffEff*1000).toFixed(1)} mA`;
+  document.getElementById("gateClampNote").textContent = clampInfo;
+
+  // 桥臂直通 WCCA 校验渲染
+  const st = res.st;
+  const stBadge = document.getElementById("stOverallBadge");
+  stBadge.className = "badge " + (st.overall === "PASS" ? "b-green" : st.overall === "WARN" ? "b-yellow" : st.overall === "FAIL" ? "b-red" : "b-blue");
+  stBadge.textContent = st.overall;
+
+  if (!st.applicable) {
+    document.getElementById("stContent").innerHTML = `<div class="muted">${st.note}</div>`;
+  } else {
+    document.getElementById("stContent").innerHTML = `
+      <table>
+        <thead>
+          <tr><th>校验项目</th><th>最劣计算值</th><th>安全阈值/边界</th><th>裕量 Margin</th><th>结论</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><b>1. 时序硬直通校验</b><div class="muted">t_off_max (${fmt(st.tOffMaxNs,1)}ns) - t_on_min (${fmt(st.tOnMinNs,1)}ns) vs t_dead_min</div></td>
+            <td>${fmt(st.tOffMaxNs - st.tOnMinNs, 1)} ns</td>
+            <td>t_dead_min = ${fmt(st.tDeadMinNs, 1)} ns</td>
+            <td><b>${fmt(st.tMarginNs, 1)} ns</b></td>
+            <td style="text-align:center">${badgeHtml(st.timingStatus)}</td>
+          </tr>
+          <tr>
+            <td><b>2. 米勒 dv/dt 寄生直通校验</b><div class="muted">dv/dt_max = ${fmt(st.dvdtMaxVns,2)} V/ns，下拉总阻 R_pull_max = ${fmt(st.rPullMax,2)} Ω ${st.millerNote}</div></td>
+            <td>V_gs_miller = ${fmt(st.vMiller, 3)} V</td>
+            <td>V_th_worst(${cfg.tjMax}°C) = ${fmt(st.vThWorst, 3)} V</td>
+            <td><b>${fmt(st.vMargin, 3)} V</b></td>
+            <td style="text-align:center">${badgeHtml(st.millerStatus)}</td>
+          </tr>
+        </tbody>
+      </table>
+    `;
+  }
+}
+
+/* ============================================================================
+ * 5. 电流步进扫描 & SVG 曲线
+ * ============================================================================ */
+function renderSweepCompareCheckboxes() {
+  const box = document.getElementById("sweepCompareCheckboxes");
+  box.innerHTML = devices.map((d, i) => `
+    <label style="display:inline-flex; align-items:center; gap:4px; background:#f8fafc; border:1px solid #cbd5e1; padding:3px 8px; border-radius:6px; cursor:pointer;">
+      <input type="checkbox" ${compareIndices.has(i) ? "checked" : ""} onchange="toggleCompareDevice(${i}, this.checked)" />
+      <span>${d.meta.part_number}</span>
+    </label>
+  `).join("");
+}
+
+function toggleCompareDevice(idx, checked) {
+  if (checked) compareIndices.add(idx);
+  else if (idx !== activeMosIdx) compareIndices.delete(idx);
+  renderSweepCompareCheckboxes();
+  runCurrentSweep();
+}
+
+function runCurrentSweep() {
+  renderSweepCompareCheckboxes();
+  const cfg = readInputs();
+  const iStart = Math.max(0, parseFloat(document.getElementById("sw_start").value) || 0);
+  const iEnd = Math.max(iStart, parseFloat(document.getElementById("sw_end").value) || 50);
+  const iStep = Math.max(0.1, parseFloat(document.getElementById("sw_step").value) || 5);
+
+  const currents = [];
+  for (let cur = iStart; cur <= iEnd + 1e-9 && currents.length < 500; cur += iStep) {
+    currents.push(Math.round(cur * 1000) / 1000);
+  }
+  if (currents.length === 0) currents.push(iStart);
+
+  const activeMos = devices[activeMosIdx];
+  document.getElementById("sweepActivePartName").textContent = activeMos.meta.part_number;
+
+  const activeRows = currents.map(I => {
+    const r = evaluateDevice(activeMos, cfg, I);
+    return { I, r };
+  });
+
+  // 多管对比数据
+  const selIndices = Array.from(compareIndices).filter(i => i >= 0 && i < devices.length);
+  if (!selIndices.includes(activeMosIdx)) selIndices.unshift(activeMosIdx);
+
+  const multiSeries = selIndices.map(idx => {
+    const m = devices[idx];
+    const pts = currents.map(I => {
+      const r = evaluateDevice(m, cfg, I);
+      return {
+        I,
+        pwmTyp: r.error ? NaN : r.typ.pPwmTotal,
+        pwmMax: r.error ? NaN : r.max.pPwmTotal,
+        bypassTyp: r.error ? NaN : r.typ.pBypass,
+        bypassMax: r.error ? NaN : r.max.pBypass
+      };
+    });
+    return { idx, part: m.meta.part_number, pts };
+  });
+
+  lastSweepCache = { cfg, currents, activeMos, activeRows, multiSeries };
+
+  // 渲染表格
+  document.getElementById("sweepTableBody").innerHTML = activeRows.map(({ I, r }) => {
+    if (r.error) return `<tr><td>${I}</td><td colspan="9">${r.error}</td></tr>`;
+    const mp = r.max.parts;
+    return `<tr>
+      <td><b>${I}</b></td>
+      <td>${fmt(r.typ.pPwmTotal, 3)}</td>
+      <td style="color:#b91c1c;font-weight:600">${fmt(r.max.pPwmTotal, 3)}</td>
+      <td>${fmt(r.typ.pBypass, 3)}</td>
+      <td style="color:#9a3412;font-weight:600">${fmt(r.max.pBypass, 3)}</td>
+      <td>${fmt(mp.pCond, 3)}</td>
+      <td>${fmt(mp.pSw, 3)}</td>
+      <td>${fmt(mp.pDead, 3)}</td>
+      <td>${fmt(mp.pRr + mp.pOss + mp.pGateMos, 3)}</td>
+      <td>${fmt(r.max.pGateTotal, 3)}</td>
+    </tr>`;
+  }).join("");
+
+  renderSweepSvgChart(currents, activeRows, multiSeries);
+}
+
+function renderSweepSvgChart(currents, activeRows, multiSeries) {
+  const W = 900, H = 310, padL = 62, padR = 24, padT = 20, padB = 42;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const minX = currents[0], maxX = Math.max(currents[currents.length - 1], minX + 1);
+
+  let maxY = 1;
+  multiSeries.forEach(s => s.pts.forEach(p => {
+    [p.pwmMax, p.bypassMax].forEach(v => { if (Number.isFinite(v) && v > maxY) maxY = v; });
+  }));
+  maxY *= 1.1;
+
+  const sx = x => padL + ((x - minX) / (maxX - minX)) * plotW;
+  const sy = y => padT + plotH - (y / maxY) * plotH;
+
+  let grid = "";
+  for (let i = 0; i <= 5; i++) {
+    const yv = (maxY * i) / 5;
+    const yp = sy(yv);
+    grid += `<line x1="${padL}" y1="${yp}" x2="${W - padR}" y2="${yp}" stroke="#e2e8f0" />`;
+    grid += `<text x="${padL - 8}" y="${yp + 4}" text-anchor="end" font-size="11" fill="#64748b">${yv.toFixed(1)}W</text>`;
+  }
+  for (let i = 0; i <= 5; i++) {
+    const xv = minX + ((maxX - minX) * i) / 5;
+    const xp = sx(xv);
+    grid += `<line x1="${xp}" y1="${padT}" x2="${xp}" y2="${H - padB}" stroke="#f1f5f9" />`;
+    grid += `<text x="${xp}" y="${H - padB + 16}" text-anchor="middle" font-size="11" fill="#64748b">${xv.toFixed(0)}A</text>`;
+  }
+
+  const palette = ["#dc2626", "#2563eb", "#16a34a", "#9333ea", "#ea580c"];
+  const pathOf = (pts, key) => pts.map((p, idx) => `${idx === 0 ? "M" : "L"}${sx(p.I).toFixed(1)},${sy(p[key] || 0).toFixed(1)}`).join(" ");
+
+  let paths = "", legendHtml = "";
+  if (multiSeries.length === 1) {
+    const pts = multiSeries[0].pts;
+    paths += `<path d="${pathOf(pts, "pwmMax")}" fill="none" stroke="#dc2626" stroke-width="2.4" />`;
+    paths += `<path d="${pathOf(pts, "pwmTyp")}" fill="none" stroke="#2563eb" stroke-width="2.0" />`;
+    paths += `<path d="${pathOf(pts, "bypassMax")}" fill="none" stroke="#ea580c" stroke-width="2.0" stroke-dasharray="6,4" />`;
+    paths += `<path d="${pathOf(pts, "bypassTyp")}" fill="none" stroke="#0891b2" stroke-width="1.8" stroke-dasharray="6,4" />`;
+    legendHtml = `
+      <div class="legend" style="margin-top:6px;">
+        <span><i class="dot" style="background:#dc2626"></i>PWM 稳态 Max</span>
+        <span><i class="dot" style="background:#2563eb"></i>PWM 稳态 Typ</span>
+        <span><i class="dot" style="background:#ea580c"></i>100% 直通 Max (虚线)</span>
+        <span><i class="dot" style="background:#0891b2"></i>100% 直通 Typ (虚线)</span>
+      </div>`;
+  } else {
+    multiSeries.forEach((s, i) => {
+      const col = palette[i % palette.length];
+      paths += `<path d="${pathOf(s.pts, "pwmMax")}" fill="none" stroke="${col}" stroke-width="2.3" />`;
+      paths += `<path d="${pathOf(s.pts, "bypassMax")}" fill="none" stroke="${col}" stroke-width="1.7" stroke-dasharray="6,4" opacity="0.75" />`;
+      legendHtml += `<span><i class="dot" style="background:${col}"></i>${s.part} (实线PWM Max / 虚线直通Max)</span>`;
+    });
+    legendHtml = `<div class="legend" style="margin-top:6px;">${legendHtml}</div>`;
+  }
+
+  document.getElementById("sweepChartBox").innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}" style="width:100%; max-width:960px; height:auto; display:block;">
+      ${grid}
+      <rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="none" stroke="#94a3b8" />
+      ${paths}
+      <text x="${padL + plotW / 2}" y="${H - 6}" text-anchor="middle" font-size="12" fill="#334155">扫描电流 (A)</text>
+    </svg>
+    ${legendHtml}
+  `;
+}
+
+/* ============================================================================
+ * 6. 器件库、AI JSON 导入与三色审查面板
+ * ============================================================================ */
+function renderLibraryPanel() {
+  document.getElementById("aiPromptPreview").value = AI_EXTRACTION_PROMPT;
+  const listEl = document.getElementById("mosLibraryList");
+  listEl.innerHTML = devices.map((d, i) => `
+    <div class="mos-item ${i === activeMosIdx ? "selected" : ""}" onclick="onSelectActiveMos(${i})">
+      <div>
+        <div><b>${d.meta.part_number}</b> <span class="muted">${d.meta.manufacturer || ""} · ${d.meta.package || ""}</span></div>
+        <div class="muted">Vds_max: ${d.meta.vds_max_V}V | Id: ${d.meta.id_max_25C_A}A</div>
+      </div>
+      <div class="row-actions">
+        ${i === activeMosIdx ? '<span class="badge b-blue">当前</span>' : ""}
+        ${devices.length > 1 ? `<button class="btn btn-sm btn-danger" onclick="event.stopPropagation(); deleteMos(${i})">删除</button>` : ""}
+      </div>
+    </div>
+  `).join("");
+
+  // 审查当前 MOS 参数
+  const cfg = readInputs();
+  const mos = devices[activeMosIdx];
+  const p = resolveMosParams(mos, cfg);
+  document.getElementById("inspectPartName").textContent = mos.meta.part_number;
+
+  const auditEl = document.getElementById("inspectAuditNote");
+  if (mos.extraction_audit && (mos.extraction_audit.notes || (mos.extraction_audit.missing_fields || []).length)) {
+    auditEl.style.display = "block";
+    auditEl.innerHTML = `<b>溯源备注：</b>${mos.extraction_audit.notes || "-"}<br/><b>规格书原始缺失项：</b>${(mos.extraction_audit.missing_fields || []).join(", ") || "无"}`;
+  } else {
+    auditEl.style.display = "none";
+  }
+
+  const srcBadge = src => src === "orig"
+    ? '<span class="badge b-green">规格书原值</span>'
+    : src === "derived" ? '<span class="badge b-yellow">自动推算</span>' : '<span class="badge b-red">缺失</span>';
+
+  const items = [
+    { label: "Vgs(th) 阈值电压 (V)", obj: p.vth, path: ["static_params", "vgs_th_V"] },
+    { label: "Vgs_plateau 米勒平台 (V)", obj: p.vpl, path: ["static_params", "vgs_plateau_V"] },
+    { label: "Rg_int 内部栅极电阻 (Ω)", obj: p.rgInt, path: ["static_params", "rg_int_Ohm"] },
+    { label: "Qg_total 总栅极电荷 (nC)", obj: p.qg, path: ["dynamic_params", "qg_total_nC"] },
+    { label: "Qgs 栅源电荷 (nC)", obj: p.qgs, path: ["dynamic_params", "qgs_nC"] },
+    { label: "Qgs2 阈值到平台电荷 (nC)", obj: p.qgs2, path: ["dynamic_params", "qgs2_nC"] },
+    { label: "Qgd 米勒电荷 (nC)", obj: p.qgd, path: ["dynamic_params", "qgd_nC"] },
+    { label: "Qoss 输出电容电荷 (nC)", obj: p.qoss, path: ["dynamic_params", "qoss_nC"] },
+    { label: "Ciss 输入电容 (pF)", obj: p.ciss, path: ["dynamic_params", "ciss_pF"] },
+    { label: "Crss 反向传输电容 (pF)", obj: p.crss, path: ["dynamic_params", "crss_pF"] },
+    { label: "td(on) 开通延迟 (ns)", obj: p.tdOn, path: ["dynamic_params", "td_on_ns"] },
+    { label: "td(off) 关断延迟 (ns)", obj: p.tdOff, path: ["dynamic_params", "td_off_ns"] },
+    { label: "Vsd 体二极管压降 (V)", obj: p.vsd, path: ["body_diode", "vsd_V"] },
+    { label: "Qrr 反向恢复电荷 (nC)", obj: p.qrr, path: ["body_diode", "qrr_nC"] }
+  ];
+
+  document.getElementById("paramInspectBody").innerHTML = items.map(it => {
+    const raw = (mos[it.path[0]] && mos[it.path[0]][it.path[1]]) || {};
+    const cell = (k, val, src) => {
+      const disp = isNum(val) ? Number(val.toFixed(3)) : "";
+      const bg = src === "orig" ? "" : src === "derived" ? "background:#fefce8;" : "background:#fef2f2;";
+      return `<td style="${bg}"><input class="inline-edit" type="number" step="any" value="${disp}" placeholder="null" onchange="updateMosTriplet('${it.path[0]}','${it.path[1]}','${k}', this.value)" /></td>`;
+    };
+    const worstSrc = [it.obj.srcTyp, it.obj.srcMax].includes("missing") ? "missing"
+      : ([it.obj.srcMin, it.obj.srcTyp, it.obj.srcMax].includes("derived") ? "derived" : "orig");
+    return `<tr>
+      <td>${it.label}</td>
+      ${cell("min", it.obj.min, it.obj.srcMin)}
+      ${cell("typ", it.obj.typ, it.obj.srcTyp)}
+      ${cell("max", it.obj.max, it.obj.srcMax)}
+      <td style="text-align:center">${srcBadge(worstSrc)}</td>
+    </tr>`;
+  }).join("");
+
+  document.getElementById("rdsTableInspectBody").innerHTML = (mos.static_params.rds_on_table || []).map(r =>
+    `<tr><td>${r.vgs_V}</td><td>${r.id_test_A ?? "-"}</td><td>${r.typ_mOhm ?? "-"}</td><td>${r.max_mOhm ?? "-"}</td></tr>`
+  ).join("");
+
+  const curve = mos.static_params.rds_temp_curve || [];
+  document.getElementById("rdsCurveInspectBody").innerHTML = curve.length
+    ? curve.map(c => `<tr><td>${c.tj_C}</td><td>${c.k_norm}</td></tr>`).join("")
+    : `<tr><td colspan="2" style="text-align:center;color:#854d0e;">规格书未提供，当前使用经验公式 (1.0045^(Tj-25)) 兜底</td></tr>`;
+}
+
+function updateMosTriplet(sec, key, field, valStr) {
+  const mos = devices[activeMosIdx];
+  if (!mos[sec]) mos[sec] = {};
+  if (!mos[sec][key]) mos[sec][key] = {};
+  const v = parseFloat(valStr);
+  mos[sec][key][field] = Number.isFinite(v) ? v : null;
+  saveDevices();
+  recalcAll();
+  renderLibraryPanel();
+}
+
+function deleteMos(idx) {
+  if (devices.length <= 1) return;
+  devices.splice(idx, 1);
+  activeMosIdx = Math.min(activeMosIdx, devices.length - 1);
+  compareIndices = new Set([activeMosIdx]);
+  saveDevices();
+  populateActiveMosSelect();
+  recalcAll();
+  renderLibraryPanel();
+}
+
+function copyAiPrompt() {
+  navigator.clipboard.writeText(AI_EXTRACTION_PROMPT).then(() => {
+    const h = document.getElementById("copyHint");
+    h.style.display = "inline-block";
+    setTimeout(() => h.style.display = "none", 2200);
+  });
+}
+
+function loadSampleJsonToEditor() {
+  document.getElementById("jsonImportArea").value = JSON.stringify(DEFAULT_DEVICES[0], null, 2);
+}
+
+function handleJsonFileUpload(ev) {
+  const file = ev.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => { document.getElementById("jsonImportArea").value = e.target.result; };
+  reader.readAsText(file, "utf-8");
+}
+
+function importMosJson() {
+  const msgEl = document.getElementById("importMsg");
+  let rawText = document.getElementById("jsonImportArea").value.trim();
+  // 自动剥离 AI 可能附带的 ```json ... ``` 围栏
+  rawText = rawText.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  try {
+    const obj = JSON.parse(rawText);
+    const list = Array.isArray(obj) ? obj : [obj];
+    let added = 0;
+    list.forEach(item => {
+      if (!item || !item.meta || !item.meta.part_number || !item.static_params || !item.dynamic_params) {
+        throw new Error("JSON 缺少必须节点（meta.part_number / static_params / dynamic_params）");
+      }
+      const existIdx = devices.findIndex(d => d.meta.part_number === item.meta.part_number);
+      if (existIdx >= 0) {
+        devices[existIdx] = item;
+        activeMosIdx = existIdx;
+      } else {
+        devices.push(item);
+        activeMosIdx = devices.length - 1;
+      }
+      compareIndices.add(activeMosIdx);
+      added++;
+    });
+    saveDevices();
+    populateActiveMosSelect();
+    recalcAll();
+    renderLibraryPanel();
+    msgEl.innerHTML = `<div class="alert alert-info">成功导入/更新 ${added} 颗器件！已自动切换至最新器件，请在右侧核对参数置信度。</div>`;
+  } catch (err) {
+    msgEl.innerHTML = `<div class="alert alert-err">JSON 解析或校验失败：${err.message}</div>`;
+  }
+}
+
+function exportLibraryJson() {
+  const blob = new Blob([JSON.stringify(devices, null, 2)], { type: "application/json;charset=utf-8" });
+  triggerDownload(blob, `MOSFET_WCCA_Library_${dateStamp()}.json`);
+}
+
+function dateStamp() {
+  const d = new Date();
+  return `${d.getFullYear()}${String(d.getMonth()+1).padStart(2,"0")}${String(d.getDate()).padStart(2,"0")}`;
+}
+
+function triggerDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/* ============================================================================
+ * 7. 纯前端零依赖真 .xlsx (OOXML) 多 Sheet 生成器（完全离线可用）
+ * ============================================================================ */
+const CRC32_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    t[i] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) c = CRC32_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function buildZipStore(files) {
+  const enc = new TextEncoder();
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+
+  for (const f of files) {
+    const nameBytes = enc.encode(f.name);
+    const dataBytes = typeof f.content === "string" ? enc.encode(f.content) : f.content;
+    const crc = crc32(dataBytes);
+    const size = dataBytes.length;
+
+    const lh = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(lh.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0, true);
+    lv.setUint16(8, 0, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, size, true);
+    lv.setUint32(22, size, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lh.set(nameBytes, 30);
+    locals.push(lh, dataBytes);
+
+    const ch = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(ch.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, size, true);
+    cv.setUint32(24, size, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint32(42, offset, true);
+    ch.set(nameBytes, 46);
+    centrals.push(ch);
+
+    offset += lh.length + dataBytes.length;
+  }
+
+  const cdOffset = offset;
+  let cdSize = 0;
+  centrals.forEach(c => cdSize += c.length);
+
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, files.length, true);
+  ev.setUint16(10, files.length, true);
+  ev.setUint32(12, cdSize, true);
+  ev.setUint32(16, cdOffset, true);
+
+  return new Blob([...locals, ...centrals, eocd], {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+  });
+}
+
+function xmlEsc(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function colName(idx) {
+  let s = "", n = idx + 1;
+  while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); }
+  return s;
+}
+
+function buildSheetXml(rows) {
+  // cell 可以是原始值，或 { v, s }，样式 s: 0默认 1表头 2PASS绿 3WARN黄 4FAIL红 5小节标题 6三位小数 7二位小数
+  const colWidths = [];
+  const rowXmls = rows.map((row, rIdx) => {
+    const cellsXml = row.map((raw, cIdx) => {
+      const obj = (raw !== null && typeof raw === "object" && "v" in raw) ? raw : { v: raw, s: 0 };
+      const val = obj.v;
+      const st = obj.s || 0;
+      const ref = `${colName(cIdx)}${rIdx + 1}`;
+      const len = val === null || val === undefined ? 4 : String(val).replace(/[^\x00-\xff]/g, "xx").length;
+      colWidths[cIdx] = Math.min(44, Math.max(colWidths[cIdx] || 10, len + 3));
+
+      if (typeof val === "number" && Number.isFinite(val)) {
+        return `<c r="${ref}" s="${st}"><v>${val}</v></c>`;
+      }
+      return `<c r="${ref}" t="inlineStr" s="${st}"><is><t>${xmlEsc(val ?? "")}</t></is></c>`;
+    }).join("");
+    return `<row r="${rIdx + 1}">${cellsXml}</row>`;
+  }).join("");
+
+  const colsXml = `<cols>${colWidths.map((w, i) => `<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join("")}</cols>`;
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+  ${colsXml}
+  <sheetData>${rowXmls}</sheetData>
+</worksheet>`;
+}
+
+function buildXlsxBlob(sheets) {
+  const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="1"><numFmt numFmtId="164" formatCode="0.000"/></numFmts>
+  <fonts count="6">
+    <font><sz val="10"/><color rgb="FF0F172A"/><name val="Microsoft YaHei"/></font>
+    <font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Microsoft YaHei"/></font>
+    <font><b/><sz val="10"/><color rgb="FF0F172A"/><name val="Microsoft YaHei"/></font>
+    <font><b/><sz val="10"/><color rgb="FF166534"/><name val="Microsoft YaHei"/></font>
+    <font><b/><sz val="10"/><color rgb="FF854D0E"/><name val="Microsoft YaHei"/></font>
+    <font><b/><sz val="10"/><color rgb="FF991B1B"/><name val="Microsoft YaHei"/></font>
+  </fonts>
+  <fills count="7">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF1E3A8A"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFDCFCE7"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFEF9C3"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFEE2E2"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/></patternFill></fill>
+  </fills>
+  <borders count="2">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border>
+      <left style="thin"><color rgb="FFCBD5E1"/></left>
+      <right style="thin"><color rgb="FFCBD5E1"/></right>
+      <top style="thin"><color rgb="FFCBD5E1"/></top>
+      <bottom style="thin"><color rgb="FFCBD5E1"/></bottom>
+      <diagonal/>
+    </border>
+  </borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="8">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0"/>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center"/></xf>
+    <xf numFmtId="0" fontId="5" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1"/>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1"/>
+    <xf numFmtId="2" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1"/>
+  </cellXfs>
+</styleSheet>`;
+
+  const cleanName = n => n.replace(/[\[\]:*?\/\\]/g, "_").slice(0, 31);
+  const files = [
+    {
+      name: "[Content_Types].xml",
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+  ${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i+1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}
+</Types>`
+    },
+    {
+      name: "_rels/.rels",
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`
+    },
+    {
+      name: "xl/workbook.xml",
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    ${sheets.map((s, i) => `<sheet name="${xmlEsc(cleanName(s.name))}" sheetId="${i+1}" r:id="rId${i+1}"/>`).join("")}
+  </sheets>
+</workbook>`
+    },
+    {
+      name: "xl/_rels/workbook.xml.rels",
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  ${sheets.map((_, i) => `<Relationship Id="rId${i+1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i+1}.xml"/>`).join("")}
+  <Relationship Id="rId${sheets.length+1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`
+    },
+    { name: "xl/styles.xml", content: stylesXml }
+  ];
+
+  sheets.forEach((s, i) => {
+    files.push({ name: `xl/worksheets/sheet${i+1}.xml`, content: buildSheetXml(s.rows) });
+  });
+
+  return buildZipStore(files);
+}
+
+function exportSweepToXlsx() {
+  if (!lastSweepCache) runCurrentSweep();
+  const { cfg, currents, activeMos, activeRows, multiSeries } = lastSweepCache;
+  const H = arr => arr.map(v => ({ v, s: 1 }));
+  const N3 = v => ({ v: Number.isFinite(v) ? Number(v.toFixed(4)) : 0, s: 6 });
+  const N2 = v => ({ v: Number.isFinite(v) ? Number(v.toFixed(2)) : 0, s: 7 });
+  const stStyle = s => s === "PASS" ? 2 : s === "WARN" ? 3 : s === "FAIL" ? 4 : 0;
+
+  // Sheet 1: 工况与 WCCA 边界
+  const s1 = [
+    H(["参数类别", "参数名称", "设定值", "说明"]),
+    ["主评估器件", "型号 / 厂商", `${activeMos.meta.part_number} / ${activeMos.meta.manufacturer || "-"}`, `封装: ${activeMos.meta.package || "-"}`],
+    ["主功率拓扑", "拓扑类型", cfg.topology, cfg.topology === "HALF_BRIDGE_SYNC" ? `管位: ${cfg.bridgeSide}` : "三相按对称半周计算"],
+    ["主功率拓扑", "Vbus Typ / Max (V)", `${cfg.vbusTyp} / ${cfg.vbusMax}`, "WCCA Max 通道采用 Vbus Max"],
+    ["主功率拓扑", "PWM 频率 fsw (kHz)", cfg.fswHz / 1000, "100% 直通模式强制 fsw=0"],
+    ["主功率拓扑", "死区时间 Typ / Max / Min (ns)", `${cfg.tdeadTypNs} / ${cfg.tdeadMaxNs} / ${cfg.tdeadMinNs}`, "Max 用于功耗，Min 用于时序直通校验"],
+    ["栅极驱动", "驱动模式", cfg.driveMode === "CC" ? "恒流驱动 (带Rg钳位)" : "电压+电阻驱动", ""],
+    ["栅极驱动", "Vgs 标称 (V) / 容差", `${cfg.vgs} V (±${(cfg.vgsTol*100).toFixed(1)}%)`, ""],
+    ["栅极驱动", "驱动能力设置", cfg.driveMode === "CC"
+      ? `Isource=${(cfg.iSourceA*1000).toFixed(0)}mA, Isink=${(cfg.iSinkA*1000).toFixed(0)}mA, Rg_ext=${cfg.rgExtCC}Ω`
+      : `Rg_on=${cfg.rgOn}Ω, Rg_off=${cfg.rgOff}Ω, Rdrv_on=${cfg.rDrvOn}Ω, Rdrv_off=${cfg.rDrvOff}Ω`, ""],
+    ["WCCA边界", "固定结温 Tj_typ / Tj_max (°C)", `${cfg.tjTyp} / ${cfg.tjMax}`, "无热阻迭代，直接按设定结温查表修正"],
+    ["WCCA边界", "缺失兜底倍率 Max / Min", `${cfg.maxFallback} / ${cfg.minFallback}`, `高温 Qrr 放大系数: ${cfg.qrrHotFactor}`]
+  ];
+
+  // Sheet 2: 电流扫描总表
+  const s2 = [
+    H(["电流 (A)", "PWM稳态 Typ (W)", "PWM稳态 Max (W)", "100%直通 Typ (W)", "100%直通 Max (W)", "预驱总功耗 Typ (W)", "预驱总功耗 Max (W)"])
+  ];
+  activeRows.forEach(({ I, r }) => {
+    if (r.error) return;
+    s2.push([N2(I), N3(r.typ.pPwmTotal), N3(r.max.pPwmTotal), N3(r.typ.pBypass), N3(r.max.pBypass), N3(r.typ.pGateTotal), N3(r.max.pGateTotal)]);
+  });
+
+  // Sheet 3: PWM 稳态损耗分项
+  const s3 = [
+    H(["电流 (A)", "P_cond Typ", "P_sw Typ", "P_dead Typ", "P_rr Typ", "P_oss Typ", "P_gate_mos Typ",
+       "P_cond Max", "P_sw Max", "P_dead Max", "P_rr Max", "P_oss Max", "P_gate_mos Max", "Max导通占比(%)", "Max开关占比(%)"])
+  ];
+  activeRows.forEach(({ I, r }) => {
+    if (r.error) return;
+    const tp = r.typ.parts, mp = r.max.parts;
+    const tot = Math.max(1e-9, r.max.pPwmTotal);
+    s3.push([
+      N2(I), N3(tp.pCond), N3(tp.pSw), N3(tp.pDead), N3(tp.pRr), N3(tp.pOss), N3(tp.pGateMos),
+      N3(mp.pCond), N3(mp.pSw), N3(mp.pDead), N3(mp.pRr), N3(mp.pOss), N3(mp.pGateMos),
+      N2(mp.pCond / tot * 100), N2(mp.pSw / tot * 100)
+    ]);
+  });
+
+  // Sheet 4: 桥臂直通 WCCA 校验
+  const s4 = [
+    H(["MOS 型号", "时序最劣关断-开通(ns)", "t_dead_min(ns)", "时序裕量(ns)", "时序结论",
+       "dv/dt_max(V/ns)", "V_gs_miller(V)", "V_th_worst(V)", "抗直通裕量(V)", "米勒结论", "总结论"])
+  ];
+  multiSeries.forEach(ms => {
+    const dev = devices[ms.idx];
+    const r = evaluateDevice(dev, cfg);
+    if (r.error) return;
+    const st = r.st;
+    if (!st.applicable) {
+      s4.push([dev.meta.part_number, "N/A", "N/A", "N/A", "N/A", "N/A", "N/A", "N/A", "N/A", "N/A", "N/A"]);
+    } else {
+      s4.push([
+        dev.meta.part_number,
+        N2(st.tOffMaxNs - st.tOnMinNs), N2(st.tDeadMinNs), N2(st.tMarginNs),
+        { v: st.timingStatus, s: stStyle(st.timingStatus) },
+        N2(st.dvdtMaxVns), N3(st.vMiller), N3(st.vThWorst), N3(st.vMargin),
+        { v: st.millerStatus, s: stStyle(st.millerStatus) },
+        { v: st.overall, s: stStyle(st.overall) }
+      ]);
+    }
+  });
+
+  // Sheet 5: 多管横向对比
+  const s5Header = ["电流 (A)"];
+  multiSeries.forEach(ms => {
+    s5Header.push(`${ms.part}_PWM_Max(W)`);
+    s5Header.push(`${ms.part}_直通_Max(W)`);
+  });
+  const s5 = [H(s5Header)];
+  currents.forEach((I, rowIdx) => {
+    const row = [N2(I)];
+    multiSeries.forEach(ms => {
+      row.push(N3(ms.pts[rowIdx].pwmMax));
+      row.push(N3(ms.pts[rowIdx].bypassMax));
+    });
+    s5.push(row);
+  });
+
+  const blob = buildXlsxBlob([
+    { name: "1_工况与WCCA边界", rows: s1 },
+    { name: "2_电流扫描总表", rows: s2 },
+    { name: "3_PWM稳态损耗分项", rows: s3 },
+    { name: "4_桥臂直通WCCA校验", rows: s4 },
+    { name: "5_多管横向对比", rows: s5 }
+  ]);
+
+  const fname = `WCCA_${activeMos.meta.part_number}_${cfg.topology}_${(cfg.fswHz/1000).toFixed(0)}kHz_${dateStamp()}.xlsx`;
+  triggerDownload(blob, fname);
+}
+
+/* ============================================================================
+ * 8. 初始化启动
+ * ============================================================================ */
+loadDevices();
+populateActiveMosSelect();
+toggleTopologyFields();
+toggleDriveFields();
+recalcAll();
+</script>
+</body>
+</html>

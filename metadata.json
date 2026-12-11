@@ -1,0 +1,6 @@
+{
+  "name": "MOSFET 车载 12V 选型与 WCCA 功耗评估台",
+  "description": "面向车载 12V 驱动电路的多 MOSFET 选型对比与 WCCA 最劣工况功耗、桥臂直通、耐压降额评估工具，支持电流扫描与离线多 Sheet Excel 报告导出。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

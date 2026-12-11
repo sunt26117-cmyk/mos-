@@ -1,0 +1,186 @@
+import { useState } from 'react';
+import { Check, Copy } from 'lucide-react';
+import type { EvalChannel, EvaluationResult, MosfetDevice, OperatingConfig } from '../types/mosfet';
+import { formatAuditReportText } from '../utils/wccaEngine';
+
+interface FormulaAuditSectionProps {
+  mos: MosfetDevice;
+  cfg: OperatingConfig;
+  res: EvaluationResult;
+}
+
+export function FormulaAuditSection({ mos, cfg, res }: FormulaAuditSectionProps) {
+  const [channel, setChannel] = useState<EvalChannel>('max');
+  const [copied, setCopied] = useState(false);
+
+  const ch = channel === 'max' ? res.max : channel === 'min' ? res.min : res.typ;
+  if (!ch) return null;
+
+  const allSteps = [
+    ...ch.steps,
+    ...(res.st && res.st.applicable ? res.st.steps : []),
+  ];
+
+  const handleCopyAudit = async () => {
+    const text = formatAuditReportText(mos, cfg, res, channel);
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const showDuty =
+    cfg.topology === 'HALF_BRIDGE_SYNC' || cfg.topology === 'SINGLE_SWITCH';
+  const showDeadTime =
+    cfg.topology === 'THREE_PHASE_SVPWM' || cfg.topology === 'HALF_BRIDGE_SYNC';
+
+  return (
+    <section
+      id="formula_audit_section"
+      className="scroll-mt-16 bg-white border border-slate-200 rounded-lg overflow-hidden"
+    >
+      <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
+        <div>
+          <h2 className="text-sm font-semibold text-slate-900">
+            功耗计算公式与分步校核明细（{mos.meta.part_number}）
+          </h2>
+          <p className="text-[11.5px] text-slate-500 mt-0.5">
+            每一步均由求解器实时输出标准公式与精确数值代入，可直接用于 WCCA 设计评审校核。
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label="选择公式校核通道"
+            className="flex items-center p-0.5 bg-slate-100 rounded-md border border-slate-200"
+          >
+            {(
+              [
+                ['min', 'Min 最小'],
+                ['typ', 'Typ 典型'],
+                ['max', 'Max WCCA'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setChannel(key)}
+                className={`px-2.5 py-1 text-xs font-medium rounded-sm transition-colors whitespace-nowrap cursor-pointer ${
+                  channel === key
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleCopyAudit}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium whitespace-nowrap cursor-pointer"
+          >
+            {copied ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+                <span className="text-emerald-700">已复制校核清单</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>复制校核清单</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* 本通道参与计算的输入边界一览 */}
+      <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] font-mono tabular-nums text-slate-600">
+        <span className="font-sans font-semibold text-slate-800">本通道输入：</span>
+        <span>Vbus={ch.vbus}V</span>
+        <span aria-hidden="true">·</span>
+        <span>I_load={ch.iloadInput}A</span>
+        <span aria-hidden="true">·</span>
+        <span>f_sw={cfg.topology === 'STATIC_SWITCH' ? 0 : cfg.fswKhz}kHz</span>
+        {showDuty && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span>D={ch.dutyUsedPct}%</span>
+          </>
+        )}
+        {showDeadTime && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span>t_dead={ch.tdeadUsedNs}ns</span>
+          </>
+        )}
+        <span aria-hidden="true">·</span>
+        <span>Vgs_eff={ch.gd.vgsEff.toFixed(2)}V</span>
+        <span aria-hidden="true">·</span>
+        <span>Tj={ch.tj}°C</span>
+      </div>
+
+      <div className="divide-y divide-slate-200">
+        {allSteps.map((step) => {
+          const isSummary = step.category === 'summary';
+          const isSafety = step.category === 'safety';
+          return (
+            <div
+              key={step.stepNo + step.title}
+              className={`px-4 py-3 space-y-1.5 ${
+                isSummary ? 'bg-blue-50/40' : isSafety ? 'bg-slate-50/50' : 'bg-white'
+              }`}
+            >
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div className="flex items-baseline gap-2 min-w-0">
+                  <span className="font-mono text-[11.5px] font-semibold text-blue-800 shrink-0">
+                    {step.stepNo}
+                  </span>
+                  <span className="text-xs font-semibold text-slate-900">
+                    {step.title}
+                  </span>
+                </div>
+                <div
+                  className={`font-mono text-xs font-bold tabular-nums shrink-0 ${
+                    isSummary ? 'text-red-700' : 'text-slate-900'
+                  }`}
+                >
+                  = {step.resultText}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-1 text-[11.5px] leading-relaxed pl-0 sm:pl-14">
+                <div className="flex items-baseline gap-2">
+                  <span className="text-slate-400 shrink-0 select-none">公式</span>
+                  <code className="font-mono text-slate-700 break-all">{step.formula}</code>
+                </div>
+                <div className="flex items-baseline gap-2">
+                  <span className="text-slate-400 shrink-0 select-none">代入</span>
+                  <code className="font-mono tabular-nums text-slate-800 break-all">
+                    {step.substitution}
+                  </code>
+                </div>
+                {step.note && (
+                  <div className="text-[11px] text-amber-800 pt-0.5">
+                    说明：{step.note}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
