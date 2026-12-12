@@ -137,10 +137,15 @@ export function SweepTab({
     key: 'pwmMin' | 'pwmTyp' | 'pwmMax' | 'bypassMin' | 'bypassTyp' | 'bypassMax',
   ) => {
     const segs: string[] = [];
+    let needMove = true;
     pts.forEach((p) => {
       const val = p[key];
-      if (!Number.isFinite(val)) return;
-      segs.push(`${segs.length === 0 ? 'M' : 'L'}${sx(p.I).toFixed(1)},${sy(val).toFixed(1)}`);
+      if (!Number.isFinite(val)) {
+        needMove = true;
+        return;
+      }
+      segs.push(`${needMove ? 'M' : 'L'}${sx(p.I).toFixed(1)},${sy(val).toFixed(1)}`);
+      needMove = false;
     });
     return segs.join(' ');
   };

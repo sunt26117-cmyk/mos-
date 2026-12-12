@@ -84,10 +84,15 @@ function SingleTempChart({
 
   const buildPath = (pts: SweepSeriesPoint[]) => {
     const segs: string[] = [];
+    let needMove = true;
     pts.forEach((p) => {
       const val = p[metricKey];
-      if (!Number.isFinite(val)) return;
-      segs.push(`${segs.length === 0 ? 'M' : 'L'}${sx(p.I).toFixed(1)},${sy(val).toFixed(1)}`);
+      if (!Number.isFinite(val)) {
+        needMove = true;
+        return;
+      }
+      segs.push(`${needMove ? 'M' : 'L'}${sx(p.I).toFixed(1)},${sy(val).toFixed(1)}`);
+      needMove = false;
     });
     return segs.join(' ');
   };
@@ -252,6 +257,19 @@ function SingleTempChart({
               </g>
             );
           })}
+
+          {/* 若当前通道全部器件点位均因时序/欠驱 FAIL 被排除，展示清晰提示 */}
+          {!series.some((s) => s.pts.some((pt) => Number.isFinite(pt[metricKey]))) && (
+            <text
+              x={padL + plotW / 2}
+              y={padT + plotH / 2}
+              fontSize="11.5"
+              fill="#b91c1c"
+              textAnchor="middle"
+            >
+              当前通道所选器件均存在脉宽/欠驱 FAIL（已从曲线排除，可切换 Typ/Min 或调整工况）
+            </text>
+          )}
 
           {/* 悬停同步准星 */}
           {hoverIdx !== null && hoveredI !== null && (

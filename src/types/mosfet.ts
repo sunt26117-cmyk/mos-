@@ -203,6 +203,10 @@ export interface GateDriveResult {
   iOnRiEff: number;
   /** 关断电流下降阶段 (Vpl -> Vth, Qgs2) 有效栅极电流 (A) */
   iOffFiEff: number;
+  /** 开通延时阶段 (0 -> Vth, Qgs1) 有效栅极电流 (A) */
+  iOnDelayEff: number;
+  /** 关断延时阶段 (Vgs -> Vpl, Qover) 有效栅极电流 (A) */
+  iOffDelayEff: number;
   /** 拉电流或灌电流为 0 mA，无法驱动开关 */
   zeroDriveCurrent: boolean;
   clampedOn: boolean;
@@ -217,7 +221,12 @@ export interface GateDriveResult {
 
 export interface LossBreakdown {
   pCond: number;
+  /** 开关交叠总损耗 P_sw = pSwVoltage + pSwCurrent */
   pSw: number;
+  /** 米勒电压沿开关损耗 P_sw,V (t_fv + t_rv) */
+  pSwVoltage: number;
+  /** 电流切换沿开关损耗 P_sw,I (t_ri + t_fi) */
+  pSwCurrent: number;
   pDead: number;
   pRr: number;
   pOss: number;
@@ -239,18 +248,51 @@ export interface ChannelResult {
   tj: number;
   vbus: number;
   iloadInput: number;
+  /** 指令占空比 D (%) */
   dutyUsedPct: number;
+  /** 经死区扣除后的本管有效导通占空比 (%) */
+  dutyEffPct: number;
+  /** 本周期内有效死区占比 (%) */
+  deadDutyPct: number;
   tdeadUsedNs: number;
   rds25mOhm: number;
   rdsOhm: number;
   kTemp: number;
   rdsWarn: string | null;
   kTempDerived: boolean;
+  /** 规格书 Rds(on) 表是否覆盖当前 Vgs_eff（无须低于最低档位外推） */
+  rdsHasVgsCoverage: boolean;
   gd: GateDriveResult;
   /** 单管等效负载电流（已折算并联颗数与均流系数） */
   iPerMosLoad: number;
+  /** 四段开关时间与栅极延时 (ns) */
+  tDelayOnNs: number;
+  tDelayOffNs: number;
+  tRiNs: number;
+  tFvNs: number;
+  tRvNs: number;
+  tFiNs: number;
   tOnNs: number;
   tOffNs: number;
+  /** 含栅极延时的总开通/关断时间预算 (ns) */
+  tOnBudgetNs: number;
+  tOffBudgetNs: number;
+  /** 当前 PWM 周期下本管可用有效导通/关断窗口 (ns) */
+  onWindowNs: number;
+  offWindowNs: number;
+  /** PWM 脉宽与开关时序可行性结论 */
+  pwmTimingStatus: VerdictStatus;
+  pwmTimingMessage: string;
+  /** 死区吞脉冲状态 */
+  pulseSwallowed: 'NONE' | 'HS' | 'LS';
+  /** 当前通道是否存在有效 PWM 开关沿 */
+  hasPwmEdges: boolean;
+  /** 当 Max 占空比容差区间包含不可行窄脉冲时，另列可行工况（静态端点与临界可行 PWM）中的最大功耗 */
+  feasibleMaxPowerW: number | null;
+  feasibleMaxDutyPct: number | null;
+  feasibleMaxNote: string | null;
+  /** 当前工况适用但器件缺失未计入的参数（区分缺失与已知为 0） */
+  missingAppliedParams: ('Qrr' | 'Qoss')[];
   vsdTj: number;
   /** 单管 100% 直通功耗 (W) */
   pBypass: number;
@@ -302,6 +344,8 @@ export interface AutomotiveDeratingCheck {
   vdsMessage: string;
   vgsStatus: VerdictStatus;
   vgsMessage: string;
+  pwmTimingStatus: VerdictStatus;
+  pwmTimingMessage: string;
   overallStatus: VerdictStatus;
 }
 
@@ -313,6 +357,9 @@ export interface EvaluationResult {
   max?: ChannelResult;
   st?: ShootThroughResult;
   derating?: AutomotiveDeratingCheck;
+  /** 当前工况适用的关键动态参数（如 Qrr / Qoss）是否缺失未计入 */
+  missingAppliedParams: ('Qrr' | 'Qoss')[];
+  hasIncompleteLossData: boolean;
   /** FOM1 = Rds(on)@25C_max(mΩ) * Qg_typ(nC) */
   fomQg: number | null;
   /** FOM2 = Rds(on)@25C_max(mΩ) * Qgd_typ(nC) */

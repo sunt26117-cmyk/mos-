@@ -380,16 +380,23 @@ export function ConfigSidebar({
           />
 
           {(isHalfBridge || isSingle) && (
-            <BoundedParamRow
-              idPrefix="cfg_duty"
-              label="PWM 占空比 D"
-              unit="%"
-              step="any"
-              minBound={0}
-              maxBound={100}
-              value={cfg.dutyPct}
-              onChange={(dutyPct) => onChange({ dutyPct })}
-            />
+            <div className="space-y-1">
+              <BoundedParamRow
+                idPrefix="cfg_duty"
+                label={isHalfBridge ? 'PWM 指令占空比 D' : 'PWM 占空比 D'}
+                unit="%"
+                step="any"
+                minBound={0}
+                maxBound={100}
+                value={cfg.dutyPct}
+                onChange={(dutyPct) => onChange({ dutyPct })}
+              />
+              {isHalfBridge && (
+                <p className="text-[10.5px] text-slate-400 leading-snug">
+                  指令 D 经对称死区后：D_hs=D-t_dead·f_sw，D_ls=1-D-t_dead·f_sw，D_dead=2·t_dead·f_sw（恒和100%）
+                </p>
+              )}
+            </div>
           )}
 
           {(isThreePhase || isHalfBridge) && (

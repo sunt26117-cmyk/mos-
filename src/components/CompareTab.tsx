@@ -68,32 +68,46 @@ export function CompareTab({
 
     const verdictRank = { PASS: 0, WARN: 1, FAIL: 2, 'N/A': 3 } as const;
 
+    const finiteOrInf = (v: number | undefined | null) =>
+      typeof v === 'number' && Number.isFinite(v) ? v : Infinity;
+
     return [...selected].sort((a, b) => {
       if (a.res.error && !b.res.error) return 1;
       if (!a.res.error && b.res.error) return -1;
       if (sortBy === 'pwmMax') {
-        return (a.res.max?.pPwmTotal ?? Infinity) - (b.res.max?.pPwmTotal ?? Infinity);
+        return finiteOrInf(a.res.max?.pPwmTotal) - finiteOrInf(b.res.max?.pPwmTotal);
       }
       if (sortBy === 'bypassMax') {
-        return (a.res.max?.pBypass ?? Infinity) - (b.res.max?.pBypass ?? Infinity);
+        return finiteOrInf(a.res.max?.pBypass) - finiteOrInf(b.res.max?.pBypass);
       }
       if (sortBy === 'rdsMax') {
-        return (a.res.max?.rdsOhm ?? Infinity) - (b.res.max?.rdsOhm ?? Infinity);
+        return finiteOrInf(a.res.max?.rdsOhm) - finiteOrInf(b.res.max?.rdsOhm);
       }
       if (sortBy === 'fomQg') {
-        return (a.res.fomQg ?? Infinity) - (b.res.fomQg ?? Infinity);
+        return finiteOrInf(a.res.fomQg) - finiteOrInf(b.res.fomQg);
       }
       const dv = verdictRank[a.res.overallVerdict] - verdictRank[b.res.overallVerdict];
       if (dv !== 0) return dv;
-      return (a.res.max?.pPwmTotal ?? Infinity) - (b.res.max?.pPwmTotal ?? Infinity);
+      return finiteOrInf(a.res.max?.pPwmTotal) - finiteOrInf(b.res.max?.pPwmTotal);
     });
   }, [devices, committedCompareIndices, cfg, sortBy]);
 
   const validItems = evaluated.filter((e) => !e.res.error && e.res.max);
+  const rankablePwmItems = validItems.filter(
+    (e) =>
+      Number.isFinite(e.res.max?.pPwmTotal) &&
+      e.res.overallVerdict !== 'FAIL',
+  );
+  const rankableBypassItems = validItems.filter(
+    (e) =>
+      Number.isFinite(e.res.max?.pBypass) &&
+      e.res.derating?.vgsStatus !== 'FAIL' &&
+      e.res.derating?.vdsStatus !== 'FAIL',
+  );
 
   const bestPwm = useMemo(() => {
-    const passing = validItems.filter((e) => e.res.overallVerdict !== 'FAIL');
-    const pool = passing.length > 0 ? passing : validItems;
+    const passingComplete = rankablePwmItems.filter((e) => !e.res.hasIncompleteLossData);
+    const pool = passingComplete.length > 0 ? passingComplete : rankablePwmItems;
     return pool.reduce<(typeof validItems)[0] | null>(
       (best, cur) =>
         !best || (cur.res.max?.pPwmTotal ?? Infinity) < (best.res.max?.pPwmTotal ?? Infinity)
@@ -101,11 +115,11 @@ export function CompareTab({
           : best,
       null,
     );
-  }, [validItems]);
+  }, [rankablePwmItems]);
 
   const bestBypass = useMemo(() => {
-    const passing = validItems.filter((e) => e.res.derating?.overallStatus !== 'FAIL');
-    const pool = passing.length > 0 ? passing : validItems;
+    const passing = rankableBypassItems.filter((e) => e.res.derating?.overallStatus !== 'FAIL');
+    const pool = passing.length > 0 ? passing : rankableBypassItems;
     return pool.reduce<(typeof validItems)[0] | null>(
       (best, cur) =>
         !best || (cur.res.max?.pBypass ?? Infinity) < (best.res.max?.pBypass ?? Infinity)
@@ -113,7 +127,7 @@ export function CompareTab({
           : best,
       null,
     );
-  }, [validItems]);
+  }, [rankableBypassItems]);
 
   // 自动寻找最优 PWM 管与最优直通管之间的交叉电流点（用于辅助判断选型边界）
   const crossoverInfo = useMemo(() => {
@@ -140,15 +154,21 @@ export function CompareTab({
   const maxBarPower = useMemo(() => {
     let m = 0.5;
     for (const item of validItems) {
-      const p = item.res.max?.pPwmTotal ?? 0;
-      if (p > m) m = p;
+      const p = item.res.max?.pPwmTotal ?? NaN;
+      if (Number.isFinite(p) && p > m) m = p;
     }
     return m;
   }, [validItems]);
 
-  const minPwmVal = Math.min(...validItems.map((i) => i.res.max?.pPwmTotal ?? Infinity));
-  const minBypassVal = Math.min(...validItems.map((i) => i.res.max?.pBypass ?? Infinity));
-  const minFomVal = Math.min(...validItems.map((i) => i.res.fomQg ?? Infinity));
+  const minPwmVal = Math.min(
+    ...rankablePwmItems.map((i) => i.res.max?.pPwmTotal ?? Infinity),
+  );
+  const minBypassVal = Math.min(
+    ...rankableBypassItems.map((i) => i.res.max?.pBypass ?? Infinity),
+  );
+  const minFomVal = Math.min(
+    ...validItems.map((i) => (i.res.fomQg !== null && Number.isFinite(i.res.fomQg) ? i.res.fomQg : Infinity)),
+  );
 
   return (
     <div className="space-y-4 min-w-0">
@@ -240,27 +260,46 @@ export function CompareTab({
             <div className="text-[11.5px] text-slate-500">当前稳态工况 PWM 功耗最优</div>
             <div className="mt-1 flex items-baseline justify-between gap-2">
               <span className="font-mono text-sm font-semibold text-slate-900 truncate">
-                {bestPwm ? bestPwm.mos.meta.part_number : '—'}
+                {bestPwm ? bestPwm.mos.meta.part_number : '无通过 WCCA 校验的可选器件'}
               </span>
               <span className="font-mono text-lg font-bold tabular-nums text-blue-700 shrink-0">
-                {fmtNum(bestPwm?.res.max?.pPwmTotal, 2)} <span className="text-xs font-normal text-slate-500">W</span>
+                {bestPwm ? (
+                  <>
+                    {fmtNum(bestPwm.res.max?.pPwmTotal, 2)}{' '}
+                    <span className="text-xs font-normal text-slate-500">W</span>
+                  </>
+                ) : (
+                  'N/A'
+                )}
               </span>
             </div>
             <div className="mt-1 text-[11.5px] text-slate-500 font-mono tabular-nums">
-              {bestPwm?.res.max
+              {bestPwm?.res.max && Number.isFinite(bestPwm.res.max.pPwmTotal)
                 ? `Min ${fmtNum(bestPwm.res.min?.pPwmTotal, 2)} · Typ ${fmtNum(bestPwm.res.typ?.pPwmTotal, 2)}W · 导通 ${((bestPwm.res.max.parts.pCond / Math.max(1e-9, bestPwm.res.max.pPwmTotal)) * 100).toFixed(0)}%`
-                : '—'}
+                : '所选器件存在直通、耐压、欠驱或脉宽 FAIL，已从最优推荐排除'}
             </div>
+            {bestPwm?.res.hasIncompleteLossData && (
+              <div className="mt-1 text-[11px] font-medium text-amber-800">
+                ▲ 数据不完整：缺 {bestPwm.res.missingAppliedParams.join('/')}（未计入，可能低估）
+              </div>
+            )}
           </div>
 
           <div className="bg-white border border-slate-200 rounded-lg p-3.5">
             <div className="text-[11.5px] text-slate-500">100% 直通 / 大电流导通最优</div>
             <div className="mt-1 flex items-baseline justify-between gap-2">
               <span className="font-mono text-sm font-semibold text-slate-900 truncate">
-                {bestBypass ? bestBypass.mos.meta.part_number : '—'}
+                {bestBypass ? bestBypass.mos.meta.part_number : '无可排名器件'}
               </span>
               <span className="font-mono text-lg font-bold tabular-nums text-slate-900 shrink-0">
-                {fmtNum(bestBypass?.res.max?.pBypass, 2)} <span className="text-xs font-normal text-slate-500">W</span>
+                {bestBypass ? (
+                  <>
+                    {fmtNum(bestBypass.res.max?.pBypass, 2)}{' '}
+                    <span className="text-xs font-normal text-slate-500">W</span>
+                  </>
+                ) : (
+                  'N/A'
+                )}
               </span>
             </div>
             <div className="mt-1 text-[11.5px] text-slate-500 font-mono tabular-nums">
@@ -350,18 +389,40 @@ export function CompareTab({
                     );
                   }
 
-                  const isBestPwm = Math.abs(res.max.pPwmTotal - minPwmVal) < 1e-6 && validItems.length > 1;
-                  const isBestBypass = Math.abs(res.max.pBypass - minBypassVal) < 1e-6 && validItems.length > 1;
-                  const isBestFom = res.fomQg !== null && Math.abs(res.fomQg - minFomVal) < 1e-6 && validItems.length > 1;
+                  const pwmValid =
+                    Number.isFinite(res.max.pPwmTotal) &&
+                    res.overallVerdict !== 'FAIL';
+                  const isBestPwm =
+                    pwmValid &&
+                    Number.isFinite(minPwmVal) &&
+                    Math.abs(res.max.pPwmTotal - minPwmVal) < 1e-6 &&
+                    rankablePwmItems.length > 1;
+                  const isBestBypass =
+                    Number.isFinite(res.max.pBypass) &&
+                    Number.isFinite(minBypassVal) &&
+                    Math.abs(res.max.pBypass - minBypassVal) < 1e-6 &&
+                    rankableBypassItems.length > 1;
+                  const isBestFom =
+                    res.fomQg !== null &&
+                    Number.isFinite(minFomVal) &&
+                    Math.abs(res.fomQg - minFomVal) < 1e-6 &&
+                    validItems.length > 1;
+
+                  const subStatusTags: string[] = [];
+                  if (res.derating.vdsStatus !== 'PASS') subStatusTags.push('耐压预警');
+                  if (res.derating.vgsStatus !== 'PASS') subStatusTags.push(res.derating.vgsStatus === 'FAIL' ? '欠驱FAIL' : '过驱预警');
+                  if (res.derating.pwmTimingStatus === 'FAIL') subStatusTags.push('脉宽FAIL');
+                  else if (res.derating.pwmTimingStatus === 'WARN') subStatusTags.push('脉宽预警');
+                  if (res.hasIncompleteLossData) subStatusTags.push(`缺${res.missingAppliedParams.join('/')}`);
 
                   return (
                     <tr
                       key={mos.meta.part_number + idx}
                       className={`transition-colors hover:bg-slate-50/90 ${
-                        isActive ? 'bg-blue-50/35' : ''
+                        isActive ? 'bg-blue-50/35' : res.hasIncompleteLossData ? 'bg-amber-50/35' : ''
                       }`}
                     >
-                      <td className="py-2.5 px-3 text-left max-w-[190px]">
+                      <td className="py-2.5 px-3 text-left max-w-[195px]">
                         <button
                           type="button"
                           onClick={() => onInspectDevice(idx)}
@@ -374,6 +435,11 @@ export function CompareTab({
                         <div className="text-[11px] text-slate-500 truncate">
                           {mos.meta.manufacturer || '—'} · {mos.meta.package || '—'} · {mos.meta.id_max_25C_A ?? '?'}A
                         </div>
+                        {res.hasIncompleteLossData && (
+                          <div className="text-[10.5px] text-amber-800 font-medium mt-0.5">
+                            ▲ 缺 {res.missingAppliedParams.join('/')} 未计入
+                          </div>
+                        )}
                       </td>
 
                       <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
@@ -409,25 +475,32 @@ export function CompareTab({
 
                       <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
                         <div className={`font-semibold ${isBestPwm ? 'text-emerald-700' : 'text-red-700'}`}>
-                          {fmtNum(res.max.pPwmTotal, 2)} W
+                          {Number.isFinite(res.max.pPwmTotal) ? `${fmtNum(res.max.pPwmTotal, 2)} W` : 'N/A'}
                         </div>
                         <div className="text-[10.5px] text-slate-500">
-                          {fmtNum(res.min?.pPwmTotal, 2)} / {fmtNum(res.typ.pPwmTotal, 2)}
+                          {res.max.feasibleMaxPowerW !== null && !Number.isFinite(res.max.pPwmTotal)
+                            ? `可行 ${fmtNum(res.max.feasibleMaxPowerW, 2)}W`
+                            : `${fmtNum(res.min?.pPwmTotal, 2)} / ${fmtNum(res.typ.pPwmTotal, 2)}`}
                         </div>
                       </td>
 
                       <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
                         <div className={`font-semibold ${isBestBypass ? 'text-emerald-700' : 'text-slate-900'}`}>
-                          {fmtNum(res.max.pBypass, 2)} W
+                          {Number.isFinite(res.max.pBypass) ? `${fmtNum(res.max.pBypass, 2)} W` : 'N/A'}
                         </div>
                         <div className="text-[11px] text-slate-500">
                           Typ {fmtNum(res.typ.pBypass, 2)}
                         </div>
                       </td>
 
-                      <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
+                      <td
+                        className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap"
+                        title={`P_sw Max = 电压沿 ${fmtNum(res.max.parts.pSwVoltage, 3)}W + 电流沿 ${fmtNum(res.max.parts.pSwCurrent, 3)}W`}
+                      >
                         <div className="text-slate-800">导 {fmtNum(res.max.parts.pCond, 2)}W</div>
-                        <div className="text-[11px] text-slate-500">开 {fmtNum(res.max.parts.pSw, 2)}W</div>
+                        <div className="text-[11px] text-slate-500">
+                          开 {Number.isFinite(res.max.parts.pSw) ? `${fmtNum(res.max.parts.pSw, 2)}W` : 'N/A'}
+                        </div>
                       </td>
 
                       <td className="py-2.5 px-2 text-center whitespace-nowrap">
@@ -445,9 +518,13 @@ export function CompareTab({
 
                       <td className="py-2.5 px-2.5 text-center whitespace-nowrap">
                         <VerdictText status={res.overallVerdict} />
-                        {res.derating.overallStatus !== 'PASS' && (
-                          <div className="text-[10.5px] text-amber-700 mt-0.5">
-                            {res.derating.vdsStatus !== 'PASS' ? '耐压预警' : '过驱预警'}
+                        {subStatusTags.length > 0 && (
+                          <div
+                            className={`text-[10.5px] mt-0.5 ${
+                              res.overallVerdict === 'FAIL' ? 'text-red-700 font-medium' : 'text-amber-700'
+                            }`}
+                          >
+                            {subStatusTags.slice(0, 2).join(' · ')}
                           </div>
                         )}
                       </td>
@@ -485,9 +562,10 @@ export function CompareTab({
             {validItems.map(({ idx, mos, res }) => {
               const mp = res.max!.parts;
               const tot = res.max!.pPwmTotal;
-              const barPct = Math.min(100, (tot / maxBarPower) * 100);
+              const totValid = Number.isFinite(tot) && tot > 1e-9;
+              const barPct = totValid ? Math.min(100, (tot / maxBarPower) * 100) : 0;
               return (
-                <div key={mos.meta.part_number + idx} className="grid grid-cols-[150px_1fr_76px] items-center gap-3">
+                <div key={mos.meta.part_number + idx} className="grid grid-cols-[150px_1fr_80px] items-center gap-3">
                   <button
                     type="button"
                     onClick={() => onInspectDevice(idx)}
@@ -496,28 +574,34 @@ export function CompareTab({
                   >
                     {mos.meta.part_number}
                   </button>
-                  <div className="w-full h-5 bg-slate-100 rounded-xs overflow-hidden flex">
-                    <div
-                      className="h-full flex overflow-hidden transition-all duration-150"
-                      style={{ width: `${barPct}%` }}
-                    >
-                      {LOSS_SEGMENTS.map((seg) => {
-                        const val = mp[seg.key];
-                        const w = tot > 1e-9 ? (val / tot) * 100 : 0;
-                        if (w <= 0.1) return null;
-                        return (
-                          <div
-                            key={seg.key}
-                            style={{ width: `${w}%`, backgroundColor: seg.color }}
-                            title={`${mos.meta.part_number} · ${seg.label}: ${fmtNum(val, 3)} W (${w.toFixed(1)}%)`}
-                            className="h-full"
-                          />
-                        );
-                      })}
-                    </div>
+                  <div className="w-full h-5 bg-slate-100 rounded-xs overflow-hidden flex items-center">
+                    {totValid ? (
+                      <div
+                        className="h-full flex overflow-hidden transition-all duration-150"
+                        style={{ width: `${barPct}%` }}
+                      >
+                        {LOSS_SEGMENTS.map((seg) => {
+                          const val = mp[seg.key];
+                          const w = Number.isFinite(val) ? (val / tot) * 100 : 0;
+                          if (w <= 0.1) return null;
+                          return (
+                            <div
+                              key={seg.key}
+                              style={{ width: `${w}%`, backgroundColor: seg.color }}
+                              title={`${mos.meta.part_number} · ${seg.label}: ${fmtNum(val, 3)} W (${w.toFixed(1)}%)`}
+                              className="h-full"
+                            />
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <span className="px-2 text-[11px] text-red-700 font-medium truncate">
+                        时序/欠驱不可行 (N/A){res.max!.feasibleMaxPowerW !== null ? ` · 可行最大 ${fmtNum(res.max!.feasibleMaxPowerW, 2)}W` : ''}
+                      </span>
+                    )}
                   </div>
-                  <div className="text-right font-mono text-xs font-semibold tabular-nums text-slate-900">
-                    {fmtNum(tot, 2)} W
+                  <div className={`text-right font-mono text-xs font-semibold tabular-nums ${totValid ? 'text-slate-900' : 'text-red-700'}`}>
+                    {totValid ? `${fmtNum(tot, 2)} W` : 'N/A'}
                   </div>
                 </div>
               );

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  AUTOMOTIVE_PRESETS,
   DEFAULT_CONFIG,
   DEFAULT_DEVICES,
   makeManualParam,
@@ -19,7 +20,7 @@ import {
   runSweepForDevices,
   solveSingleChannel,
 } from './wccaEngine';
-import { parseImportedMosJson } from './jsonImport';
+import { collectMissingDeviceFields, parseImportedMosJson } from './jsonImport';
 import {
   buildProjectPayload,
   parseProjectJson,
@@ -453,3 +454,423 @@ test('upsertSavedConfig and project JSON preserve saved sidebar configs', () => 
   assert.equal(parsed.project?.savedConfigs?.[0].config.fswKhz, 8);
   assert.equal(parsed.project?.savedConfigs?.[0].config.singleSwitchLoadType, 'RESISTIVE');
 });
+
+test('Fix #1: PWM pulse-width feasibility flags FAIL and NaN when switching + gate delay exceeds ON/OFF window', () => {
+  const mos = DEFAULT_DEVICES[0];
+  // 20 kHz (50 us period) with 0.5 mA CC drive -> switching takes ~153 us >> 25 us half-period
+  const cfgSlow = {
+    ...DEFAULT_CONFIG,
+    topology: 'SINGLE_SWITCH' as const,
+    fswKhz: 20,
+    driveMode: 'CC' as const,
+    iSourceMa: makeManualParam(0.5, 0.5, 0.5),
+    iSinkMa: makeManualParam(0.5, 0.5, 0.5),
+    dutyPct: makeManualParam(50, 50, 50),
+  };
+  const rSlow = evaluateDevice(mos, cfgSlow);
+  assert.ok(rSlow.max && rSlow.typ && rSlow.derating);
+  assert.equal(rSlow.typ.pwmTimingStatus, 'FAIL');
+  assert.equal(rSlow.max.pwmTimingStatus, 'FAIL');
+  assert.ok(Number.isNaN(rSlow.typ.parts.pSw));
+  assert.ok(Number.isNaN(rSlow.typ.pPwmTotal));
+  assert.ok(Number.isNaN(rSlow.max.pPwmTotal));
+  assert.ok(Number.isNaN(rSlow.max.pPwmCluster));
+  assert.equal(rSlow.derating.pwmTimingStatus, 'FAIL');
+  assert.equal(rSlow.overallVerdict, 'FAIL');
+
+  // Narrow OFF pulse: SINGLE_SWITCH 20 kHz, D=99.5% -> offWindow = 250 ns, smaller than t_off_budget
+  const cfgNarrowOff = {
+    ...DEFAULT_CONFIG,
+    topology: 'SINGLE_SWITCH' as const,
+    fswKhz: 20,
+    driveMode: 'CC' as const,
+    iSourceMa: makeManualParam(150, 150, 150),
+    iSinkMa: makeManualParam(150, 150, 150),
+    dutyPct: makeManualParam(99.5, 99.5, 99.5),
+  };
+  const rNarrow = evaluateDevice(mos, cfgNarrowOff);
+  assert.ok(rNarrow.max);
+  assert.ok(rNarrow.max.tOffBudgetNs > rNarrow.max.offWindowNs);
+  assert.equal(rNarrow.max.pwmTimingStatus, 'FAIL');
+  assert.ok(Number.isNaN(rNarrow.max.pPwmTotal));
+
+  // Same 0.5 mA drive at 0.2 kHz (5 ms period) is feasible and passes
+  const rLowFreq = evaluateDevice(mos, { ...cfgSlow, fswKhz: 0.2 });
+  assert.ok(rLowFreq.typ && rLowFreq.max);
+  assert.notEqual(rLowFreq.typ.pwmTimingStatus, 'FAIL');
+  assert.ok(Number.isFinite(rLowFreq.typ.pPwmTotal));
+});
+
+test('Fix #2: Under-drive (Vgs <= Vpl) stops calculating switching loss (NaN) and checks STATIC_SWITCH Rds Vgs coverage', () => {
+  const stdMos = DEFAULT_DEVICES[1]; // Vpl ~ 4.4V
+  const cfgUnder = {
+    ...DEFAULT_CONFIG,
+    driveMode: 'VR' as const,
+    vgs: makeManualParam(3.0, 3.0, 3.0),
+  };
+  const rUnder = evaluateDevice(stdMos, cfgUnder);
+  assert.ok(rUnder.max && rUnder.typ && rUnder.derating);
+  assert.equal(rUnder.max.gd.vgsTooLow, true);
+  assert.equal(rUnder.max.gd.iOnEff, 0);
+  assert.ok(Number.isNaN(rUnder.max.parts.pSw));
+  assert.ok(Number.isNaN(rUnder.max.pPwmTotal));
+  assert.equal(rUnder.derating.vgsStatus, 'FAIL');
+  assert.equal(rUnder.overallVerdict, 'FAIL');
+
+  // STATIC_SWITCH with Vgs=3.0V (below lowest Rds(on) table Vgs): flags FAIL & rdsHasVgsCoverage=false
+  const rStaticLow = evaluateDevice(stdMos, {
+    ...cfgUnder,
+    topology: 'STATIC_SWITCH' as const,
+    fswKhz: 0,
+  });
+  assert.ok(rStaticLow.max && rStaticLow.derating);
+  assert.equal(rStaticLow.max.rdsHasVgsCoverage, false);
+  assert.equal(rStaticLow.derating.vgsStatus, 'FAIL');
+  assert.equal(rStaticLow.overallVerdict, 'FAIL');
+  // Under-driven MOSFET with duty range [90%, 100%] must still report pSw=NaN (not 0 from 100% endpoint)
+  const rUnderRange = evaluateDevice(stdMos, {
+    ...cfgUnder,
+    topology: 'SINGLE_SWITCH' as const,
+    dutyPct: makeManualParam(90, 95, 100),
+  });
+  assert.ok(rUnderRange.max);
+  assert.ok(Number.isNaN(rUnderRange.max.parts.pSw));
+  assert.ok(Number.isNaN(rUnderRange.max.pPwmTotal));
+  assert.equal(rUnderRange.overallVerdict, 'FAIL');
+});
+
+test('Fix #3: WCCA Max duty candidate evaluation checks static vs feasible critical PWM points and reports FAIL + feasibleMaxPowerW', () => {
+  const mos = DEFAULT_DEVICES[0];
+  const cfg = {
+    ...DEFAULT_CONFIG,
+    topology: 'SINGLE_SWITCH' as const,
+    singleSwitchLoadType: 'INDUCTIVE' as const,
+    fswKhz: 20,
+    iload: makeManualParam(40, 40, 40),
+    dutyPct: makeManualParam(90, 95, 100),
+  };
+  const res = evaluateDevice(mos, cfg);
+  assert.ok(res.max && res.derating);
+  // [90%, 100%] crosses the narrow-OFF infeasible interval near 100%, so WCCA Max must flag FAIL
+  assert.equal(res.max.pwmTimingStatus, 'FAIL');
+  assert.ok(Number.isNaN(res.max.pPwmTotal));
+  assert.equal(res.overallVerdict, 'FAIL');
+  // Separately reports the highest feasible PWM operating point (exact critical duty > 99%, NOT 90%)
+  assert.ok(res.max.feasibleMaxPowerW !== null && res.max.feasibleMaxDutyPct !== null);
+  assert.ok(
+    res.max.feasibleMaxDutyPct! > 99 && res.max.feasibleMaxDutyPct! < 100,
+    `Expected critical feasible duty in (99, 100), got ${res.max.feasibleMaxDutyPct}`,
+  );
+  assert.ok(
+    res.max.feasibleMaxPowerW! > res.max.pBypass,
+    `Expected feasibleMaxPowerW (${res.max.feasibleMaxPowerW}) > static pBypass (${res.max.pBypass})`,
+  );
+
+  // Pure static [100%, 100%] has no infeasible PWM interval and keeps P_sw = 0
+  const rStatic100 = evaluateDevice(mos, {
+    ...cfg,
+    dutyPct: makeManualParam(100, 100, 100),
+  });
+  assert.ok(rStatic100.max);
+  assert.equal(rStatic100.max.pwmTimingStatus, 'PASS');
+  assert.equal(rStatic100.max.parts.pSw, 0);
+  assert.ok(Math.abs(rStatic100.max.pPwmTotal - rStatic100.max.pBypass) < 1e-9);
+});
+
+test('Fix #4: HALF_BRIDGE_SYNC unifies commanded duty + dead-time so D_hs + D_ls + D_dead = 100% and swallows narrow pulses cleanly', () => {
+  const mos = DEFAULT_DEVICES[0];
+  // 20 kHz (T=50 us), t_dead = 500 ns => dDead1 = 1%, 2*dDead1 = 2%
+  // At D=95%, D_hs = 94%, D_ls = 4%, D_dead = 2%, sum = 100%
+  const cfgHs95 = {
+    ...DEFAULT_CONFIG,
+    topology: 'HALF_BRIDGE_SYNC' as const,
+    bridgeSide: 'HIGH_SIDE' as const,
+    fswKhz: 20,
+    tdeadNs: makeManualParam(500, 500, 500),
+    dutyPct: makeManualParam(95, 95, 95),
+  };
+  const cfgLs95 = { ...cfgHs95, bridgeSide: 'LOW_SIDE' as const };
+  const rHs95 = evaluateDevice(mos, cfgHs95);
+  const rLs95 = evaluateDevice(mos, cfgLs95);
+  assert.ok(rHs95.typ && rLs95.typ);
+  assert.ok(Math.abs(rHs95.typ.dutyEffPct - 94) < 1e-6);
+  assert.ok(Math.abs(rLs95.typ.dutyEffPct - 4) < 1e-6);
+  assert.ok(Math.abs(rHs95.typ.deadDutyPct - 2) < 1e-6);
+  assert.ok(
+    Math.abs(rHs95.typ.dutyEffPct + rLs95.typ.dutyEffPct + rHs95.typ.deadDutyPct - 100) < 1e-6,
+  );
+
+  // At D=99% with t_dead=500 ns (dDead1=1%), LS pulse (1-0.99=1% <= 1%) is swallowed!
+  // -> 0 switching edges, D_dead = 0%, HS conducts 100%, LS conducts 0%
+  const cfgHs99 = { ...cfgHs95, dutyPct: makeManualParam(99, 99, 99) };
+  const cfgLs99 = { ...cfgLs95, dutyPct: makeManualParam(99, 99, 99) };
+  const rHs99 = evaluateDevice(mos, cfgHs99);
+  const rLs99 = evaluateDevice(mos, cfgLs99);
+  assert.ok(rHs99.typ && rLs99.typ);
+  assert.equal(rHs99.typ.pulseSwallowed, 'LS');
+  assert.equal(rHs99.typ.hasPwmEdges, false);
+  assert.equal(rHs99.typ.dutyEffPct, 100);
+  assert.equal(rHs99.typ.deadDutyPct, 0);
+  assert.equal(rHs99.typ.parts.pSw, 0);
+  assert.equal(rLs99.typ.dutyEffPct, 0);
+  assert.equal(rLs99.typ.parts.pDead, 0);
+  assert.equal(rHs99.typ.dutyEffPct + rLs99.typ.dutyEffPct + rHs99.typ.deadDutyPct, 100);
+});
+
+test('Fix #5 & P_sw split: SVPWM 36-point nonlinear integral matches 360-point reference (<0.1%) and splits P_sw,V + P_sw,I', () => {
+  const mos = DEFAULT_DEVICES[0];
+  const res = evaluateDevice(mos, DEFAULT_CONFIG);
+  assert.ok(res.typ && res.max);
+
+  // P_sw equals exact sum of voltage-edge and current-edge losses
+  assert.ok(
+    Math.abs(res.typ.parts.pSw - (res.typ.parts.pSwVoltage + res.typ.parts.pSwCurrent)) < 1e-12,
+  );
+  assert.ok(
+    Math.abs(res.max.parts.pSw - (res.max.parts.pSwVoltage + res.max.parts.pSwCurrent)) < 1e-12,
+  );
+
+  // BLDC preset Typ reference values: P_sw,V ≈ 0.298 W, P_sw,I ≈ 0.165 W, P_sw ≈ 0.463 W
+  assert.ok(
+    Math.abs(res.typ.parts.pSwVoltage - 0.298) < 0.005,
+    `Expected P_sw,V ≈ 0.298 W, got ${res.typ.parts.pSwVoltage}`,
+  );
+  assert.ok(
+    Math.abs(res.typ.parts.pSwCurrent - 0.165) < 0.005,
+    `Expected P_sw,I ≈ 0.165 W, got ${res.typ.parts.pSwCurrent}`,
+  );
+  assert.ok(
+    Math.abs(res.typ.parts.pSw - 0.463) < 0.005,
+    `Expected P_sw ≈ 0.463 W, got ${res.typ.parts.pSw}`,
+  );
+
+  // Compare 36-point integral against high-density 360-point midpoint integral of sin(θ)^(3/2)
+  const integralSin32 = (n: number) => {
+    let sum = 0;
+    for (let k = 0; k < n; k++) {
+      const th = ((k + 0.5) * Math.PI) / n;
+      sum += Math.pow(Math.sin(th), 1.5);
+    }
+    return sum / n;
+  };
+  const relErr = Math.abs(integralSin32(36) - integralSin32(360)) / integralSin32(360);
+  assert.ok(relErr < 0.001, `36-point vs 360-point error too high: ${relErr}`);
+
+  // Step 5 formula audit includes split voltage-edge and current-edge losses
+  const step5 = res.typ.steps[4];
+  assert.ok(step5.title.includes('P_sw 拆项'));
+  assert.ok(step5.substitution.includes('P_sw,V') && step5.substitution.includes('P_sw,I'));
+});
+
+test('Fix #6: Non-25C Rds(on) table row normalizes via k(Tj)/k(T_test) without double temperature compensation', () => {
+  const mos125 = structuredClone(DEFAULT_DEVICES[0]);
+  mos125.static_params.rds_on_table = [
+    { vgs_V: 10, typ_mOhm: 2.0, max_mOhm: 2.0, tj_test_C: 125 },
+  ];
+  const cfg = {
+    ...DEFAULT_CONFIG,
+    topology: 'STATIC_SWITCH' as const,
+    fswKhz: 0,
+    iload: makeManualParam(60, 60, 60),
+    vgs: makeManualParam(10, 10, 10),
+    tj: makeManualParam(125, 125, 125),
+  };
+  const res = evaluateDevice(mos125, cfg);
+  assert.ok(res.typ && res.max);
+  // 60A^2 * 2.0 mOhm = 7.20 W exactly (not double-compensated 10.66 W)
+  assert.ok(
+    Math.abs(res.typ.rdsOhm * 1000 - 2.0) < 1e-6,
+    `Expected 2.0 mOhm at 125C, got ${res.typ.rdsOhm * 1000}`,
+  );
+  assert.ok(
+    Math.abs(res.typ.pBypass - 7.2) < 1e-6,
+    `Expected 7.20 W at 125C/60A, got ${res.typ.pBypass}`,
+  );
+
+  // Mixed-temperature rows (25C at 10V and 125C at 6V) normalize each row before Vgs interpolation
+  const mosMixed = structuredClone(DEFAULT_DEVICES[0]);
+  mosMixed.static_params.rds_on_table = [
+    { vgs_V: 10, typ_mOhm: 1.0, max_mOhm: 1.0, tj_test_C: 25 },
+    { vgs_V: 6, typ_mOhm: 3.0, max_mOhm: 3.0, tj_test_C: 125 },
+  ];
+  const resAt6 = evaluateDevice(mosMixed, { ...cfg, vgs: makeManualParam(6, 6, 6) });
+  assert.ok(resAt6.typ);
+  assert.ok(Math.abs(resAt6.typ.rdsOhm * 1000 - 3.0) < 1e-6);
+});
+
+test('Fix #7: Parallel nominal cluster power (I_load/N * N) is strictly invariant to parallelImbalance', () => {
+  const mos = DEFAULT_DEVICES[0];
+  const baseCfg = {
+    ...DEFAULT_CONFIG,
+    parallelCount: 2,
+    iload: makeManualParam(60, 60, 60),
+  };
+  const rBal = evaluateDevice(mos, { ...baseCfg, parallelImbalance: 1.0 });
+  const rImbal = evaluateDevice(mos, { ...baseCfg, parallelImbalance: 1.25 });
+  assert.ok(rBal.max && rImbal.max);
+  // Worst-case single MOS scales up with imbalance
+  assert.ok(rImbal.max.pPwmTotal > rBal.max.pPwmTotal);
+  // Nominal equal-share cluster total is completely invariant to imbalance
+  assert.ok(
+    Math.abs(rImbal.max.pPwmCluster - rBal.max.pPwmCluster) < 1e-12,
+    `Expected invariant cluster PWM power, got ${rBal.max.pPwmCluster} vs ${rImbal.max.pPwmCluster}`,
+  );
+  assert.ok(
+    Math.abs(rImbal.max.pBypassCluster - rBal.max.pBypassCluster) < 1e-12,
+    `Expected invariant cluster bypass power, got ${rBal.max.pBypassCluster} vs ${rImbal.max.pBypassCluster}`,
+  );
+});
+
+test('Fix #8: Missing Qrr/Qoss flags WARN and incomplete loss data, while explicit 0 stays clean PASS', () => {
+  const mosMissing = structuredClone(DEFAULT_DEVICES[0]);
+  mosMissing.body_diode = {
+    ...mosMissing.body_diode,
+    qrr_nC: { min: null, typ: null, max: null },
+  };
+  mosMissing.dynamic_params.qoss_nC = { min: null, typ: null, max: null };
+  mosMissing.dynamic_params.coss_pF = { min: null, typ: null, max: null };
+
+  const cfgPass = {
+    ...DEFAULT_CONFIG,
+    vbus: makeManualParam(10, 13.5, 16),
+    tj: makeManualParam(25, 25, 125),
+    iSourceMa: makeManualParam(120, 150, 180),
+    iSinkMa: makeManualParam(600, 700, 800),
+    tdeadNs: makeManualParam(550, 600, 650),
+  };
+
+  const rMissing = evaluateDevice(mosMissing, cfgPass);
+  assert.ok(rMissing.max);
+  assert.equal(rMissing.hasIncompleteLossData, true);
+  assert.ok(rMissing.missingAppliedParams.includes('Qrr'));
+  assert.ok(rMissing.missingAppliedParams.includes('Qoss'));
+  assert.equal(rMissing.overallVerdict, 'WARN');
+
+  const mosZero = structuredClone(mosMissing);
+  mosZero.body_diode = {
+    ...mosZero.body_diode,
+    qrr_nC: { min: 0, typ: 0, max: 0 },
+  };
+  mosZero.dynamic_params.qoss_nC = { min: 0, typ: 0, max: 0 };
+  const rZero = evaluateDevice(mosZero, cfgPass);
+  assert.ok(rZero.max);
+  assert.equal(rZero.hasIncompleteLossData, false);
+  assert.deepEqual(rZero.missingAppliedParams, []);
+  assert.equal(rZero.overallVerdict, 'PASS');
+});
+
+test('Half-bridge 10mA / 10us: preset dead-time uses autoFromTol, hard shoot-through sets P_sw=NaN, and t_on_min uses charge-based delay', () => {
+  // 1) H-bridge preset dead-time defaults to autoFromTol (300/400/500 ns = 400 ± 25%)
+  const hbPreset = AUTOMOTIVE_PRESETS.find((p) => p.id === 'hbridge_12v');
+  assert.ok(hbPreset && hbPreset.config.tdeadNs);
+  assert.equal(hbPreset.config.tdeadNs.autoFromTol, true);
+  assert.equal(hbPreset.config.tdeadNs.min, 300);
+  assert.equal(hbPreset.config.tdeadNs.typ, 400);
+  assert.equal(hbPreset.config.tdeadNs.max, 500);
+
+  // 2) Exact 10 mA / 10 us half-bridge high-side evaluation
+  const cfgExact = {
+    ...DEFAULT_CONFIG,
+    ...hbPreset.config,
+    topology: 'HALF_BRIDGE_SYNC' as const,
+    bridgeSide: 'HIGH_SIDE' as const,
+    driveMode: 'CC' as const,
+    iSourceMa: makeManualParam(10, 10, 10),
+    iSinkMa: makeManualParam(10, 10, 10),
+    tdeadNs: makeManualParam(10000, 10000, 10000),
+  };
+
+  // IPB180N04S4-01: t_off_budget (13.35 us) > t_dead (10 us) + td_on_opp (2.01 us) -> hard shoot-through FAIL & P_sw=NaN
+  const rIpb = evaluateDevice(DEFAULT_DEVICES[1], cfgExact);
+  assert.ok(rIpb.max && rIpb.st);
+  assert.equal(rIpb.max.pwmTimingStatus, 'FAIL');
+  assert.ok(rIpb.max.pwmTimingMessage.includes('硬直通'));
+  assert.ok(Number.isNaN(rIpb.max.parts.pSw));
+  assert.ok(Number.isNaN(rIpb.max.pPwmTotal));
+  assert.equal(rIpb.st.timingStatus, 'FAIL');
+  assert.equal(rIpb.overallVerdict, 'FAIL');
+
+  // IAUC120N04S6L014: charge-based t_on_min at 10 mA is ~735 ns (NOT clamped to 6 ns datasheet strong-drive td_on_min)
+  const rIauc = evaluateDevice(DEFAULT_DEVICES[0], cfgExact);
+  assert.ok(rIauc.max && rIauc.typ && rIauc.st);
+  assert.ok(
+    rIauc.st.tOnMinNs > 500 && rIauc.st.tOnMinNs < 1000,
+    `Expected charge-based tOnMinNs ~735 ns at 10 mA, got ${rIauc.st.tOnMinNs}`,
+  );
+  // ST tOffMaxNs matches Max channel tOffBudgetNs (same current-scaled Qgs2)
+  assert.ok(
+    Math.abs(rIauc.st.tOffMaxNs - rIauc.max.tOffBudgetNs) < 1e-3,
+    `Expected ST tOffMaxNs (${rIauc.st.tOffMaxNs}) to match max.tOffBudgetNs (${rIauc.max.tOffBudgetNs})`,
+  );
+  assert.equal(rIauc.st.timingStatus, 'PASS');
+  assert.ok(Number.isFinite(rIauc.max.parts.pSw));
+  assert.ok(Math.abs(rIauc.typ.parts.pSw - 11.032) < 0.05);
+
+  // IAUC100N04S6N022: clean PASS with finite P_sw
+  const rFast = evaluateDevice(DEFAULT_DEVICES[2], cfgExact);
+  assert.ok(rFast.max && rFast.st);
+  assert.equal(rFast.st.timingStatus, 'PASS');
+  assert.equal(rFast.overallVerdict, 'PASS');
+  assert.ok(Number.isFinite(rFast.max.pPwmTotal));
+});
+
+test('parseImportedMosJson normalizes COSS/trr aliases, string/scalar values, and reports missing fields', () => {
+  const customJson = JSON.stringify({
+    meta: {
+      part_number: 'TEST_MOS_COSS_40V',
+      manufacturer: 'TestSemi',
+      package: 'LFPAK56',
+      vds_max_V: '40',
+      id_max_25C_A: '110',
+      aec_q101: true,
+    },
+    static_params: {
+      rds_on_table: [
+        { vgs_V: 10, id_test_A: 50, tj_test_C: 125, min_mOhm: 1.4, typ_mOhm: '1.8', max_mOhm: 2.2 },
+      ],
+      vgs_th_V: { min: 1.2, typ: 1.7, max: 2.2 },
+    },
+    dynamic_params: {
+      test_cond: { vds_V: 25, id_A: 40, vgs_V: 10 },
+      qg_total_nC: { typ: '55', max: 72 },
+      qgd_nC: { typ: 12, max: 18 },
+      COSS: { typ: '1450', max: 1900 },
+      CISS: 4200,
+      CRSS: { typ: 85, max: 120 },
+    },
+    body_diode: {
+      test_cond: { if_A: 40, didt_A_us: 100, vr_V: 25 },
+      vsd_V: { typ: 0.85, max: 1.1 },
+      TRR: { typ: 38, max: 52 },
+    },
+  });
+
+  const parsed = parseImportedMosJson(customJson);
+  assert.equal(parsed.error, null);
+  assert.equal(parsed.devices.length, 1);
+  const dev = parsed.devices[0];
+  assert.equal(dev.meta.vds_max_V, 40);
+  assert.equal(dev.meta.package, 'LFPAK56');
+  assert.equal(dev.static_params.rds_on_table[0].tj_test_C, 125);
+  assert.equal(dev.static_params.rds_on_table[0].min_mOhm, 1.4);
+  assert.equal(dev.static_params.rds_on_table[0].typ_mOhm, 1.8);
+  assert.deepEqual(dev.dynamic_params.coss_pF, { min: null, typ: 1450, max: 1900 });
+  assert.deepEqual(dev.dynamic_params.ciss_pF, { min: null, typ: 4200, max: null });
+  assert.deepEqual(dev.dynamic_params.crss_pF, { min: null, typ: 85, max: 120 });
+  assert.deepEqual(dev.body_diode?.trr_ns, { min: null, typ: 38, max: 52 });
+  assert.equal(dev.dynamic_params.test_cond?.vds_V, 25);
+
+  const missing = collectMissingDeviceFields(dev);
+  assert.ok(missing.includes('dynamic_params.qoss_nC'));
+  assert.ok(missing.includes('body_diode.qrr_nC'));
+  assert.ok(missing.includes('static_params.rds_temp_curve'));
+  assert.ok(!missing.includes('dynamic_params.coss_pF'));
+  assert.ok(!missing.includes('body_diode.trr_ns'));
+  assert.ok(parsed.warnings.length === 1 && parsed.warnings[0].includes('TEST_MOS_COSS_40V'));
+
+  // Complete default device has zero missing fields
+  assert.deepEqual(collectMissingDeviceFields(DEFAULT_DEVICES[0]), []);
+});
+
+
+

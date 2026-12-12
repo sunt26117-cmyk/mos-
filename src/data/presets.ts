@@ -55,9 +55,9 @@ export const AI_EXTRACTION_PROMPT = `你是一名资深汽车电子硬件工程�
 【强制防幻觉规则】
 1. 规格书中未给出的数值（尤其是 min 或 max）必须严格填 null，严禁猜测或自行乘系数！
 2. 严禁修改字段名，所有数值必须严格换算为字段名后缀指定的物理单位（V、A、mOhm、Ohm、nC、pF、ns、mV_C）。
-3. rds_on_table 必须提取所有给出的 Vgs 档位（如 10V、4.5V、6V 等）在 25°C 下的 typ 与 max。
+3. rds_on_table 必须提取所有给出的 Vgs 档位（如 10V、4.5V、6V 等）及对应的测试电流 id_test_A、测试结温 tj_test_C（如 25°C 或 125°C）与 min/typ/max。
 4. rds_temp_curve 请从规格书 "Normalized On-Resistance vs. Junction Temperature" 曲线图中读取 25°C、75/85°C、125°C、150°C、175°C 的归一化倍数 k_norm；若无此图请填空数组 []。
-5. dynamic_params.test_cond 必须填写 Qg/Qgd/Qgs 对应的测试条件 Vds、Id、Vgs。
+5. dynamic_params.test_cond 必须填写 Qg/Qgd/Qgs 对应的测试条件 Vds、Id、Vgs；body_diode.test_cond 必须填写 If、di/dt、Vr；若规格书给了 Coss 与 Qoss 请分别如实填写（不要混填）。
 6. 将所有未在规格书中找到而填 null 的字段路径列出在 extraction_audit.missing_fields 中。
 
 【目标 JSON 模板】
@@ -74,8 +74,8 @@ export const AI_EXTRACTION_PROMPT = `你是一名资深汽车电子硬件工程�
   },
   "static_params": {
     "rds_on_table": [
-      { "vgs_V": 10.0, "id_test_A": 60, "tj_test_C": 25, "typ_mOhm": 1.15, "max_mOhm": 1.40 },
-      { "vgs_V": 4.5,  "id_test_A": 60, "tj_test_C": 25, "typ_mOhm": 1.65, "max_mOhm": 2.10 }
+      { "vgs_V": 10.0, "id_test_A": 60, "tj_test_C": 25, "min_mOhm": null, "typ_mOhm": 1.15, "max_mOhm": 1.40 },
+      { "vgs_V": 4.5,  "id_test_A": 60, "tj_test_C": 25, "min_mOhm": null, "typ_mOhm": 1.65, "max_mOhm": 2.10 }
     ],
     "rds_temp_curve": [
       { "tj_C": 25, "k_norm": 1.00 },
@@ -104,10 +104,10 @@ export const AI_EXTRACTION_PROMPT = `你是一名资深汽车电子硬件工程�
   },
   "body_diode": {
     "test_cond": { "if_A": 60, "didt_A_us": 100, "vr_V": 20 },
-    "vsd_V": { "typ": 0.85, "max": 1.10 },
+    "vsd_V": { "min": null, "typ": 0.85, "max": 1.10 },
     "vsd_temp_coeff_mV_C": -1.8,
-    "trr_ns": { "typ": 42, "max": null },
-    "qrr_nC": { "typ": 48, "max": null }
+    "trr_ns": { "min": null, "typ": 42, "max": null },
+    "qrr_nC": { "min": null, "typ": 48, "max": null }
   },
   "extraction_audit": {
     "source_pdf_name": "datasheet.pdf",
@@ -337,7 +337,7 @@ export const AUTOMOTIVE_PRESETS: AutomotivePreset[] = [
       iload: makeTolParam(25, 5, 0),
       dutyPct: makeTolParam(65, 5, 0, 100),
       parallelCount: 1,
-      tdeadNs: makeManualParam(300, 400, 500),
+      tdeadNs: makeTolParam(400, 25, 0),
       driveMode: 'VR',
       vgs: makeTolParam(10, 5, 1),
       rgOn: makeTolParam(10, 5, 0),

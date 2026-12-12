@@ -222,7 +222,13 @@ export function BoundedParamRow({
     }
   };
 
-  const outOfOrder = value.min > value.max;
+  const minGtTyp = value.min > value.typ;
+  const typGtMax = value.typ > value.max;
+  const minGtMax = value.min > value.max;
+  const outOfOrder = minGtTyp || typGtMax || minGtMax;
+  const minInvalid = minGtTyp || minGtMax;
+  const typInvalid = minGtTyp || typGtMax;
+  const maxInvalid = typGtMax || minGtMax;
 
   return (
     <div className="space-y-1.5">
@@ -291,7 +297,7 @@ export function BoundedParamRow({
             onChange={(e) => handleMinChange(e.target.value)}
             onBlur={handleMinBlur}
             className={`w-full rounded-md border px-2 py-1 font-mono text-[11.5px] tabular-nums focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15 ${
-              outOfOrder
+              minInvalid
                 ? 'border-red-400 bg-red-50 text-red-900'
                 : value.autoFromTol
                   ? 'border-slate-200 bg-slate-50/90 text-slate-700'
@@ -314,7 +320,11 @@ export function BoundedParamRow({
             value={typText}
             onChange={(e) => handleTypChange(e.target.value)}
             onBlur={handleTypBlur}
-            className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 font-mono text-[11.5px] font-medium tabular-nums text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
+            className={`w-full rounded-md border px-2 py-1 font-mono text-[11.5px] font-medium tabular-nums focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15 ${
+              typInvalid
+                ? 'border-red-400 bg-red-50 text-red-900'
+                : 'border-slate-300 bg-white text-slate-900'
+            }`}
           />
         </div>
 
@@ -333,7 +343,7 @@ export function BoundedParamRow({
             onChange={(e) => handleMaxChange(e.target.value)}
             onBlur={handleMaxBlur}
             className={`w-full rounded-md border px-2 py-1 font-mono text-[11.5px] tabular-nums focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15 ${
-              outOfOrder
+              maxInvalid
                 ? 'border-red-400 bg-red-50 text-red-900'
                 : value.autoFromTol
                   ? 'border-slate-200 bg-slate-50/90 text-slate-700'
@@ -344,7 +354,9 @@ export function BoundedParamRow({
       </div>
 
       {outOfOrder && (
-        <div className="text-[10.5px] text-red-700">Min 大于 Max，请核对边界值</div>
+        <div role="alert" className="text-[10.5px] text-red-700 font-medium">
+          边界顺序错误：需满足 Min ≤ Typ ≤ Max，请核对三值输入
+        </div>
       )}
     </div>
   );

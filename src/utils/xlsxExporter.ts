@@ -310,17 +310,30 @@ export function buildWccaReportSheets(
       '单管直通_Max(W)',
       'P_cond_Max(W)',
       'P_sw_Max(W)',
+      'P_sw_V(电压沿W)',
+      'P_sw_I(电流沿W)',
       'P_dead_Max(W)',
       '直通WCCA结论',
       '综合结论',
+      '时序/数据完整度备注',
     ]),
   ];
   for (const ms of multiSeries) {
     const dev = devices[ms.idx];
     const r = evaluateDevice(dev, cfg);
     if (r.error || !r.min || !r.typ || !r.max || !r.st || !r.derating) {
-      s1.push([dev.meta.part_number, dev.meta.manufacturer || '-', dev.meta.package || '-', dev.meta.vds_max_V, 'ERR', 'N/A', 'N/A', 'N/A', 'N/A', 'N/A', 'N/A', 'N/A', 'N/A', 'N/A', 'N/A', 'N/A', 'ERR', { v: 'FAIL', s: 4 }]);
+      s1.push([dev.meta.part_number, dev.meta.manufacturer || '-', dev.meta.package || '-', dev.meta.vds_max_V, 'ERR', 'N/A', 'N/A', 'N/A', 'N/A', 'N/A', 'N/A', 'N/A', 'N/A', 'N/A', 'N/A', 'N/A', 'N/A', 'N/A', 'ERR', { v: 'FAIL', s: 4 }, r.error || '计算拦截']);
       continue;
+    }
+    const notes: string[] = [];
+    if (r.derating.pwmTimingStatus !== 'PASS' && r.derating.pwmTimingStatus !== 'N/A') {
+      notes.push(`脉宽:${r.derating.pwmTimingStatus}`);
+    }
+    if (r.max.feasibleMaxPowerW !== null && !Number.isFinite(r.max.pPwmTotal)) {
+      notes.push(`可行最大:${r.max.feasibleMaxPowerW.toFixed(3)}W@${r.max.feasibleMaxDutyPct?.toFixed(1)}%`);
+    }
+    if (r.hasIncompleteLossData) {
+      notes.push(`缺${r.missingAppliedParams.join('/')}(未计入)`);
     }
     s1.push([
       dev.meta.part_number,
@@ -338,9 +351,12 @@ export function buildWccaReportSheets(
       N3(r.max.pBypass),
       N3(r.max.parts.pCond),
       N3(r.max.parts.pSw),
+      N3(r.max.parts.pSwVoltage),
+      N3(r.max.parts.pSwCurrent),
       N3(r.max.parts.pDead),
       { v: r.st.overall, s: stStyle(r.st.overall) },
       { v: r.overallVerdict, s: stStyle(r.overallVerdict) },
+      notes.length > 0 ? notes.join('; ') : '完整可行',
     ]);
   }
 
@@ -353,16 +369,16 @@ export function buildWccaReportSheets(
       '拓扑类型',
       cfg.topology,
       cfg.topology === 'HALF_BRIDGE_SYNC'
-        ? `管位: ${cfg.bridgeSide}`
+        ? `管位: ${cfg.bridgeSide}（默认上下桥同型号）`
         : cfg.topology === 'SINGLE_SWITCH'
           ? `负载性质: ${cfg.singleSwitchLoadType === 'RESISTIVE' ? '阻性 (1/6)' : '感性续流 (0.5)'}`
           : '',
     ],
     ['开关频率', 'PWM 频率 fsw (单值)', `${cfg.topology === 'STATIC_SWITCH' ? 0 : cfg.fswKhz} kHz`, '100% 直通模式强制 fsw=0'],
     ['车载12V电压', '稳态供电母线 Vbus', fmtBounded(cfg.vbus, 'V'), `稳态耐压降额红线: ${(cfg.vdsDeratingFactor * 100).toFixed(0)}% × Vds_max`],
-    ['负载与并联', '总负载电流 I_load', fmtBounded(cfg.iload, 'A'), `并联 ${cfg.parallelCount} 颗，Max 均流不平衡系数 ×${cfg.parallelImbalance}`],
-    ['占空比', 'PWM 占空比 D', fmtBounded(cfg.dutyPct, '%'), '低边同步管 Max 通道自动取 D_min（导通时间最长）'],
-    ['死区时间', '死区 t_dead', fmtBounded(cfg.tdeadNs, 'ns'), 'Min 用于时序直通校验，Max 用于死区损耗'],
+    ['负载与并联', '总负载电流 I_load', fmtBounded(cfg.iload, 'A'), `并联 ${cfg.parallelCount} 颗，单管Max含 ×${cfg.parallelImbalance} 偏流，整路按 I_load/N 独立求解再 ×N`],
+    ['占空比', 'PWM 指令占空比 D', fmtBounded(cfg.dutyPct, '%'), '半桥按对称死区推导 D_hs=D-t_dead·f_sw, D_ls=1-D-t_dead·f_sw, D_dead=2·t_dead·f_sw (合计100%)'],
+    ['死区时间', '死区 t_dead', fmtBounded(cfg.tdeadNs, 'ns'), 'Min 用于时序直通校验，Max 用于死区损耗与有效脉宽预算'],
     ['栅极驱动', '驱动模式 & Vgs', `${cfg.driveMode === 'CC' ? '恒流驱动' : '电压+电阻驱动'} · ${fmtBounded(cfg.vgs, 'V')}`, 'Max 通道取 Vgs_min，Min/快速开通取 Vgs_max'],
     ...(cfg.driveMode === 'CC'
       ? [
@@ -377,7 +393,7 @@ export function buildWccaReportSheets(
           ['栅极驱动', '预驱拉电阻 Rdrv_on', fmtBounded(cfg.rDrvOn, 'Ω'), ''],
           ['栅极驱动', '预驱灌电阻 Rdrv_off', fmtBounded(cfg.rDrvOff, 'Ω'), ''],
         ]),
-    ['WCCA边界', '固定结温 Tj', fmtBounded(cfg.tj, '°C'), '无热阻迭代，Min/Typ/Max 分别查表修正 Rds(on) 与 Vsd'],
+    ['WCCA边界', '固定结温 Tj', fmtBounded(cfg.tj, '°C'), '每条 Rds(on) 先按 k(Tj)/k(T_test) 修正至目标结温再按 Vgs 插值'],
     ['WCCA边界', '缺失兜底倍率 Max / Min', `${cfg.maxFallback} / ${cfg.minFallback}`, `高温 Qrr 放大系数: ${cfg.qrrHotFactor}`],
   ];
 
@@ -391,7 +407,7 @@ export function buildWccaReportSheets(
       '单管100%直通 Min (W)',
       '单管100%直通 Typ (W)',
       '单管100%直通 Max (W)',
-      '并联总PWM Max (W)',
+      '并联标称总PWM Max (W)',
     ]),
   ];
   const s4: CellInput[][] = [
@@ -404,6 +420,8 @@ export function buildWccaReportSheets(
       'P_dead Typ',
       'P_cond Max',
       'P_sw Max',
+      'P_sw_V Max(电压沿)',
+      'P_sw_I Max(电流沿)',
       'P_dead Max',
       'P_rr Max',
       'P_oss Max',
@@ -428,7 +446,7 @@ export function buildWccaReportSheets(
     const np = r.min.parts;
     const tp = r.typ.parts;
     const mp = r.max.parts;
-    const tot = Math.max(1e-9, r.max.pPwmTotal);
+    const totValid = Number.isFinite(r.max.pPwmTotal) && r.max.pPwmTotal > 1e-9;
     s4.push([
       N2(I),
       N3(np.pCond),
@@ -438,12 +456,14 @@ export function buildWccaReportSheets(
       N3(tp.pDead),
       N3(mp.pCond),
       N3(mp.pSw),
+      N3(mp.pSwVoltage),
+      N3(mp.pSwCurrent),
       N3(mp.pDead),
       N3(mp.pRr),
       N3(mp.pOss),
       N3(mp.pGateMos),
-      N2((mp.pCond / tot) * 100),
-      N2((mp.pSw / tot) * 100),
+      totValid ? N2((mp.pCond / r.max.pPwmTotal) * 100) : 'N/A',
+      totValid ? N2((mp.pSw / r.max.pPwmTotal) * 100) : 'N/A',
     ]);
   }
 

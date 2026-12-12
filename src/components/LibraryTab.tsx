@@ -3,7 +3,7 @@ import { Copy, Check, Download, Plus, Trash2, Upload, CopyPlus, RotateCcw } from
 import type { MosfetDevice, OperatingConfig, RdsOnPoint, RdsTempPoint } from '../types/mosfet';
 import { AI_EXTRACTION_PROMPT, DEFAULT_DEVICES } from '../data/presets';
 import { isNum, resolveMosParams } from '../utils/wccaEngine';
-import { parseImportedMosJson } from '../utils/jsonImport';
+import { collectMissingDeviceFields, parseImportedMosJson } from '../utils/jsonImport';
 import { SourceText } from './StatusText';
 
 interface LibraryTabProps {
@@ -29,11 +29,12 @@ type TripletPath =
         | 'qgd_nC'
         | 'qoss_nC'
         | 'ciss_pF'
+        | 'coss_pF'
         | 'crss_pF'
         | 'td_on_ns'
         | 'td_off_ns';
     }
-  | { sec: 'body_diode'; key: 'vsd_V' | 'qrr_nC' };
+  | { sec: 'body_diode'; key: 'vsd_V' | 'trr_ns' | 'qrr_nC' };
 
 export function LibraryTab({
   devices,
@@ -47,33 +48,47 @@ export function LibraryTab({
   onResetLibrary,
 }: LibraryTabProps) {
   const [jsonInput, setJsonInput] = useState('');
-  const [importFeedback, setImportFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [importFeedback, setImportFeedback] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+    warnings?: string[];
+  } | null>(null);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [copiedDeviceJson, setCopiedDeviceJson] = useState(false);
 
   const mos = devices[activeIdx] || devices[0];
   const resolved = useMemo(() => resolveMosParams(mos, cfg), [mos, cfg]);
+  const liveMissingFields = useMemo(() => collectMissingDeviceFields(mos), [mos]);
 
-  const handleCopyPrompt = async () => {
+  const copyTextToClipboard = async (text: string) => {
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(AI_EXTRACTION_PROMPT);
+        await navigator.clipboard.writeText(text);
       } else {
         throw new Error('Clipboard API unavailable');
       }
-      setCopiedPrompt(true);
-      setTimeout(() => setCopiedPrompt(false), 2200);
     } catch {
       const ta = document.createElement('textarea');
-      ta.value = AI_EXTRACTION_PROMPT;
+      ta.value = text;
       ta.style.position = 'fixed';
       ta.style.opacity = '0';
       document.body.appendChild(ta);
       ta.select();
       document.execCommand('copy');
       document.body.removeChild(ta);
-      setCopiedPrompt(true);
-      setTimeout(() => setCopiedPrompt(false), 2200);
     }
+  };
+
+  const handleCopyPrompt = async () => {
+    await copyTextToClipboard(AI_EXTRACTION_PROMPT);
+    setCopiedPrompt(true);
+    setTimeout(() => setCopiedPrompt(false), 2200);
+  };
+
+  const handleCopyDeviceJson = async () => {
+    await copyTextToClipboard(JSON.stringify(mos, null, 2));
+    setCopiedDeviceJson(true);
+    setTimeout(() => setCopiedDeviceJson(false), 2200);
   };
 
   const handleImportSubmit = () => {
@@ -85,7 +100,8 @@ export function LibraryTab({
     onImportDevices(res.devices);
     setImportFeedback({
       type: 'ok',
-      text: `成功导入/更新 ${res.devices.length} 颗器件（${res.devices.map((d) => d.meta.part_number).join(', ')}），已在右侧展示参数置信度。`,
+      text: `成功导入/更新 ${res.devices.length} 颗器件（${res.devices.map((d) => d.meta.part_number).join(', ')}），已在右侧展示全部参数与置信状态。`,
+      warnings: res.warnings,
     });
   };
 
@@ -136,8 +152,8 @@ export function LibraryTab({
       },
       static_params: {
         rds_on_table: [
-          { vgs_V: 10, id_test_A: 50, tj_test_C: 25, typ_mOhm: 2.0, max_mOhm: 2.5 },
-          { vgs_V: 4.5, id_test_A: 50, tj_test_C: 25, typ_mOhm: 2.8, max_mOhm: 3.5 },
+          { vgs_V: 10, id_test_A: 50, tj_test_C: 25, min_mOhm: null, typ_mOhm: 2.0, max_mOhm: 2.5 },
+          { vgs_V: 4.5, id_test_A: 50, tj_test_C: 25, min_mOhm: null, typ_mOhm: 2.8, max_mOhm: 3.5 },
         ],
         rds_temp_curve: [
           { tj_C: 25, k_norm: 1.0 },
@@ -166,12 +182,14 @@ export function LibraryTab({
       },
       body_diode: {
         test_cond: { if_A: 50, didt_A_us: 100, vr_V: 20 },
-        vsd_V: { typ: 0.85, max: 1.1 },
+        vsd_V: { min: null, typ: 0.85, max: 1.1 },
         vsd_temp_coeff_mV_C: -1.8,
-        trr_ns: { typ: 40, max: null },
-        qrr_nC: { typ: 42, max: null },
+        trr_ns: { min: null, typ: 40, max: null },
+        qrr_nC: { min: null, typ: 42, max: null },
       },
       extraction_audit: {
+        source_pdf_name: '',
+        missing_fields: [],
         notes: '手动新建器件，请在右侧表格对照规格书逐项核对参数',
       },
     };
@@ -221,6 +239,7 @@ export function LibraryTab({
       vgs_V: 4.5,
       id_test_A: 50,
       tj_test_C: 25,
+      min_mOhm: null,
       typ_mOhm: 2.0,
       max_mOhm: 2.6,
     });
@@ -257,6 +276,45 @@ export function LibraryTab({
     onUpdateDevice(activeIdx, next);
   };
 
+  const parseNullableNumber = (rawVal: string): number | null => {
+    if (rawVal.trim() === '') return null;
+    const n = parseFloat(rawVal);
+    return Number.isFinite(n) ? n : null;
+  };
+
+  const updateDynTestCond = (field: 'vds_V' | 'id_A' | 'vgs_V', rawVal: string) => {
+    const next = structuredClone(mos);
+    if (!next.dynamic_params.test_cond) next.dynamic_params.test_cond = {};
+    next.dynamic_params.test_cond[field] = parseNullableNumber(rawVal);
+    onUpdateDevice(activeIdx, next);
+  };
+
+  const updateDiodeTestCond = (field: 'if_A' | 'didt_A_us' | 'vr_V', rawVal: string) => {
+    const next = structuredClone(mos);
+    if (!next.body_diode) next.body_diode = {};
+    if (!next.body_diode.test_cond) next.body_diode.test_cond = {};
+    next.body_diode.test_cond[field] = parseNullableNumber(rawVal);
+    onUpdateDevice(activeIdx, next);
+  };
+
+  const updateTempCoeff = (kind: 'vth' | 'vsd', rawVal: string) => {
+    const next = structuredClone(mos);
+    const val = parseNullableNumber(rawVal);
+    if (kind === 'vth') {
+      next.static_params.vgs_th_temp_coeff_mV_C = val;
+    } else {
+      if (!next.body_diode) next.body_diode = {};
+      next.body_diode.vsd_temp_coeff_mV_C = val;
+    }
+    onUpdateDevice(activeIdx, next);
+  };
+
+  const updateAudit = (patch: Partial<NonNullable<MosfetDevice['extraction_audit']>>) => {
+    const next = structuredClone(mos);
+    next.extraction_audit = { ...(next.extraction_audit || {}), ...patch };
+    onUpdateDevice(activeIdx, next);
+  };
+
   const tripletRows: { label: string; obj: typeof resolved.vth; path: TripletPath }[] = [
     { label: 'Vgs(th) 阈值电压 (V)', obj: resolved.vth, path: { sec: 'static_params', key: 'vgs_th_V' } },
     { label: 'Vgs_plateau 米勒平台 (V)', obj: resolved.vpl, path: { sec: 'static_params', key: 'vgs_plateau_V' } },
@@ -267,10 +325,12 @@ export function LibraryTab({
     { label: 'Qgd 米勒电荷 (nC)', obj: resolved.qgd, path: { sec: 'dynamic_params', key: 'qgd_nC' } },
     { label: 'Qoss 输出电容电荷 (nC)', obj: resolved.qoss, path: { sec: 'dynamic_params', key: 'qoss_nC' } },
     { label: 'Ciss 输入电容 (pF)', obj: resolved.ciss, path: { sec: 'dynamic_params', key: 'ciss_pF' } },
+    { label: 'Coss 输出电容 (pF)', obj: resolved.coss, path: { sec: 'dynamic_params', key: 'coss_pF' } },
     { label: 'Crss 反向传输电容 (pF)', obj: resolved.crss, path: { sec: 'dynamic_params', key: 'crss_pF' } },
     { label: 'td(on) 开通延迟 (ns)', obj: resolved.tdOn, path: { sec: 'dynamic_params', key: 'td_on_ns' } },
     { label: 'td(off) 关断延迟 (ns)', obj: resolved.tdOff, path: { sec: 'dynamic_params', key: 'td_off_ns' } },
     { label: 'Vsd 体二极管压降 (V)', obj: resolved.vsd, path: { sec: 'body_diode', key: 'vsd_V' } },
+    { label: 'trr 反向恢复时间 (ns)', obj: resolved.trr, path: { sec: 'body_diode', key: 'trr_ns' } },
     { label: 'Qrr 反向恢复电荷 (nC)', obj: resolved.qrr, path: { sec: 'body_diode', key: 'qrr_nC' } },
   ];
 
@@ -439,13 +499,20 @@ export function LibraryTab({
           {importFeedback && (
             <div
               role="status"
-              className={`rounded-md border px-3 py-2 text-xs ${
+              className={`rounded-md border px-3 py-2 text-xs space-y-1 ${
                 importFeedback.type === 'ok'
                   ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
                   : 'border-red-300 bg-red-50 text-red-900'
               }`}
             >
-              {importFeedback.text}
+              <div>{importFeedback.text}</div>
+              {importFeedback.warnings && importFeedback.warnings.length > 0 && (
+                <div className="pt-1 border-t border-emerald-200 text-[11px] text-amber-800 space-y-0.5">
+                  {importFeedback.warnings.map((w, idx) => (
+                    <div key={idx}>⚠ {w}</div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -470,10 +537,27 @@ export function LibraryTab({
               绿色 = 规格书原值 · 浅黄底 = 缺失自动推算（修改后即变为原值，清空恢复兜底） · 浅红底 = 关键缺失
             </div>
           </div>
+          <button
+            type="button"
+            onClick={handleCopyDeviceJson}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer shrink-0"
+          >
+            {copiedDeviceJson ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+                <span>已复制当前 JSON</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>复制当前 JSON</span>
+              </>
+            )}
+          </button>
         </div>
 
-        {/* 基础 Meta 编辑 */}
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-2.5">
+        {/* 基础 Meta 编辑（全量字段） */}
+        <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-2.5 items-end">
           <div className="flex flex-col gap-1 md:col-span-2">
             <label htmlFor="edit_part_number" className="text-[11px] font-medium text-slate-600">
               型号 Part Number
@@ -499,6 +583,32 @@ export function LibraryTab({
             />
           </div>
           <div className="flex flex-col gap-1">
+            <label htmlFor="edit_package" className="text-[11px] font-medium text-slate-600">
+              封装 Package
+            </label>
+            <input
+              id="edit_package"
+              type="text"
+              value={mos.meta.package || ''}
+              onChange={(e) => updateMeta({ package: e.target.value })}
+              placeholder="如 TDSON-8"
+              className="rounded-md border border-slate-300 px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="edit_channel_type" className="text-[11px] font-medium text-slate-600">
+              沟道类型
+            </label>
+            <input
+              id="edit_channel_type"
+              type="text"
+              value={mos.meta.channel_type || ''}
+              onChange={(e) => updateMeta({ channel_type: e.target.value })}
+              placeholder="N-Channel"
+              className="rounded-md border border-slate-300 px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
             <label htmlFor="edit_vds_max" className="text-[11px] font-medium text-slate-600">
               Vds_max (V)
             </label>
@@ -520,22 +630,38 @@ export function LibraryTab({
             <input
               id="edit_id_max"
               type="number"
-              value={mos.meta.id_max_25C_A ?? 0}
+              value={mos.meta.id_max_25C_A ?? ''}
+              placeholder="null"
               onChange={(e) => {
-                const v = parseFloat(e.target.value);
-                if (Number.isFinite(v)) updateMeta({ id_max_25C_A: v });
+                const v = parseNullableNumber(e.target.value);
+                updateMeta({ id_max_25C_A: v ?? undefined });
               }}
               className="rounded-md border border-slate-300 px-2.5 py-1.5 font-mono text-xs tabular-nums text-slate-900 focus:border-blue-600 focus:outline-none"
             />
           </div>
         </div>
 
-        {mos.extraction_audit?.notes && (
-          <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
-            <span className="font-semibold">器件备注：</span>
-            {mos.extraction_audit.notes}
-          </div>
-        )}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer select-none">
+            <input
+              id="edit_aec_q101"
+              type="checkbox"
+              checked={Boolean(mos.meta.aec_q101)}
+              onChange={(e) => updateMeta({ aec_q101: e.target.checked })}
+              className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+            />
+            <span>AEC-Q101 车规认证</span>
+          </label>
+          {liveMissingFields.length > 0 ? (
+            <div className="text-[11.5px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2.5 py-1">
+              当前器件尚缺 <span className="font-mono font-semibold">{liveMissingFields.length}</span> 项参数（已在下方高亮并列于审计区）
+            </div>
+          ) : (
+            <div className="text-[11.5px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded px-2.5 py-1">
+              全部核心与扩展 JSON 参数均已录齐
+            </div>
+          )}
+        </div>
 
         {/* 电性三元组表 */}
         <div className="overflow-x-auto border border-slate-200 rounded-md">
@@ -595,11 +721,170 @@ export function LibraryTab({
           </table>
         </div>
 
+        {/* 测试条件与温漂系数（直接参与 Qgd/Qgs2/Qg/Qrr 折算与高温 Vth/Vsd 计算） */}
+        <div className="grid grid-cols-1 xl:grid-cols-3 gap-3">
+          <div className="rounded-md border border-slate-200 bg-slate-50/50 p-3 space-y-2">
+            <div className="text-xs font-semibold text-slate-800">
+              动态参数测试条件 (dynamic_params.test_cond)
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div className="flex flex-col gap-1">
+                <label htmlFor="edit_dyn_vds" className="text-[11px] text-slate-600">
+                  Vds_test (V)
+                </label>
+                <input
+                  id="edit_dyn_vds"
+                  type="number"
+                  step="any"
+                  value={mos.dynamic_params?.test_cond?.vds_V ?? ''}
+                  placeholder="20"
+                  onChange={(e) => updateDynTestCond('vds_V', e.target.value)}
+                  className={`rounded-sm border border-slate-300 px-2 py-1 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none ${
+                    isNum(mos.dynamic_params?.test_cond?.vds_V) ? 'bg-white' : 'bg-amber-50'
+                  }`}
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label htmlFor="edit_dyn_id" className="text-[11px] text-slate-600">
+                  Id_test (A)
+                </label>
+                <input
+                  id="edit_dyn_id"
+                  type="number"
+                  step="any"
+                  value={mos.dynamic_params?.test_cond?.id_A ?? ''}
+                  placeholder="50"
+                  onChange={(e) => updateDynTestCond('id_A', e.target.value)}
+                  className={`rounded-sm border border-slate-300 px-2 py-1 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none ${
+                    isNum(mos.dynamic_params?.test_cond?.id_A) ? 'bg-white' : 'bg-amber-50'
+                  }`}
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label htmlFor="edit_dyn_vgs" className="text-[11px] text-slate-600">
+                  Vgs_test (V)
+                </label>
+                <input
+                  id="edit_dyn_vgs"
+                  type="number"
+                  step="any"
+                  value={mos.dynamic_params?.test_cond?.vgs_V ?? ''}
+                  placeholder="10"
+                  onChange={(e) => updateDynTestCond('vgs_V', e.target.value)}
+                  className={`rounded-sm border border-slate-300 px-2 py-1 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none ${
+                    isNum(mos.dynamic_params?.test_cond?.vgs_V) ? 'bg-white' : 'bg-amber-50'
+                  }`}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-md border border-slate-200 bg-slate-50/50 p-3 space-y-2">
+            <div className="text-xs font-semibold text-slate-800">
+              体二极管测试条件 (body_diode.test_cond)
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div className="flex flex-col gap-1">
+                <label htmlFor="edit_diode_if" className="text-[11px] text-slate-600">
+                  If_test (A)
+                </label>
+                <input
+                  id="edit_diode_if"
+                  type="number"
+                  step="any"
+                  value={mos.body_diode?.test_cond?.if_A ?? ''}
+                  placeholder="50"
+                  onChange={(e) => updateDiodeTestCond('if_A', e.target.value)}
+                  className={`rounded-sm border border-slate-300 px-2 py-1 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none ${
+                    isNum(mos.body_diode?.test_cond?.if_A) ? 'bg-white' : 'bg-amber-50'
+                  }`}
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label htmlFor="edit_diode_didt" className="text-[11px] text-slate-600">
+                  di/dt (A/µs)
+                </label>
+                <input
+                  id="edit_diode_didt"
+                  type="number"
+                  step="any"
+                  value={mos.body_diode?.test_cond?.didt_A_us ?? ''}
+                  placeholder="100"
+                  onChange={(e) => updateDiodeTestCond('didt_A_us', e.target.value)}
+                  className={`rounded-sm border border-slate-300 px-2 py-1 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none ${
+                    isNum(mos.body_diode?.test_cond?.didt_A_us) ? 'bg-white' : 'bg-amber-50'
+                  }`}
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label htmlFor="edit_diode_vr" className="text-[11px] text-slate-600">
+                  Vr_test (V)
+                </label>
+                <input
+                  id="edit_diode_vr"
+                  type="number"
+                  step="any"
+                  value={mos.body_diode?.test_cond?.vr_V ?? ''}
+                  placeholder="20"
+                  onChange={(e) => updateDiodeTestCond('vr_V', e.target.value)}
+                  className={`rounded-sm border border-slate-300 px-2 py-1 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none ${
+                    isNum(mos.body_diode?.test_cond?.vr_V) ? 'bg-white' : 'bg-amber-50'
+                  }`}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-md border border-slate-200 bg-slate-50/50 p-3 space-y-2">
+            <div className="text-xs font-semibold text-slate-800">
+              结温漂移系数 (mV/°C)
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="flex flex-col gap-1">
+                <label htmlFor="edit_vth_tc" className="text-[11px] text-slate-600 flex items-center justify-between gap-1">
+                  <span>Vgs(th) 温漂</span>
+                  <SourceText src={resolved.vthTcSrc} />
+                </label>
+                <input
+                  id="edit_vth_tc"
+                  type="number"
+                  step="0.1"
+                  value={mos.static_params.vgs_th_temp_coeff_mV_C ?? ''}
+                  placeholder="-4.5"
+                  onChange={(e) => updateTempCoeff('vth', e.target.value)}
+                  className={`rounded-sm border border-slate-300 px-2 py-1 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none ${
+                    resolved.vthTcSrc === 'orig' ? 'bg-white' : 'bg-amber-50'
+                  }`}
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label htmlFor="edit_vsd_tc" className="text-[11px] text-slate-600 flex items-center justify-between gap-1">
+                  <span>Vsd 温漂</span>
+                  <SourceText src={resolved.vsdTcSrc} />
+                </label>
+                <input
+                  id="edit_vsd_tc"
+                  type="number"
+                  step="0.1"
+                  value={mos.body_diode?.vsd_temp_coeff_mV_C ?? ''}
+                  placeholder="-1.8"
+                  onChange={(e) => updateTempCoeff('vsd', e.target.value)}
+                  className={`rounded-sm border border-slate-300 px-2 py-1 text-right font-mono text-xs tabular-nums focus:border-blue-600 focus:outline-none ${
+                    resolved.vsdTcSrc === 'orig' ? 'bg-white' : 'bg-amber-50'
+                  }`}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
         {/* Rds(on) 离散表与温度曲线（可增删改） */}
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 xl:grid-cols-[1.55fr_1fr] gap-4">
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <h3 className="text-xs font-semibold text-slate-900">Rds(on) 25°C 离散点位表</h3>
+              <h3 className="text-xs font-semibold text-slate-900">
+                Rds(on) 离散点位表（支持任意 Tj_test 自动归算）
+              </h3>
               <button
                 type="button"
                 onClick={addRdsRow}
@@ -609,50 +894,87 @@ export function LibraryTab({
                 <span>添加档位</span>
               </button>
             </div>
-            <div className="border border-slate-200 rounded-md overflow-hidden">
+            <div className="border border-slate-200 rounded-md overflow-x-auto">
               <table className="w-full border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                    <th className="py-1.5 px-2 text-left font-semibold">Vgs (V)</th>
-                    <th className="py-1.5 px-2 text-right font-semibold">Typ (mΩ)</th>
-                    <th className="py-1.5 px-2 text-right font-semibold">Max (mΩ)</th>
-                    <th className="py-1.5 px-2 text-center font-semibold">操作</th>
+                    <th className="py-1.5 px-2 text-left font-semibold whitespace-nowrap">Vgs (V)</th>
+                    <th className="py-1.5 px-2 text-right font-semibold whitespace-nowrap">Id_test (A)</th>
+                    <th className="py-1.5 px-2 text-right font-semibold whitespace-nowrap">Tj_test (°C)</th>
+                    <th className="py-1.5 px-2 text-right font-semibold whitespace-nowrap">Min (mΩ)</th>
+                    <th className="py-1.5 px-2 text-right font-semibold whitespace-nowrap">Typ (mΩ)</th>
+                    <th className="py-1.5 px-2 text-right font-semibold whitespace-nowrap">Max (mΩ)</th>
+                    <th className="py-1.5 px-2 text-center font-semibold whitespace-nowrap">操作</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 font-mono tabular-nums">
                   {(mos.static_params.rds_on_table || []).map((r, i) => (
                     <tr key={i}>
-                      <td className="py-1 px-2">
+                      <td className="py-1 px-1.5">
                         <input
                           aria-label={`Rds点${i + 1} Vgs`}
                           type="number"
                           step="0.5"
                           value={r.vgs_V}
                           onChange={(e) => updateRdsRow(i, 'vgs_V', e.target.value)}
-                          className="w-16 rounded-sm border border-slate-300 px-1.5 py-0.5 text-xs"
+                          className="w-14 rounded-sm border border-slate-300 px-1.5 py-0.5 text-xs"
                         />
                       </td>
-                      <td className="py-1 px-2 text-right">
+                      <td className="py-1 px-1.5 text-right">
+                        <input
+                          aria-label={`Rds点${i + 1} Id_test`}
+                          type="number"
+                          step="1"
+                          value={r.id_test_A ?? ''}
+                          placeholder="—"
+                          onChange={(e) => updateRdsRow(i, 'id_test_A', e.target.value)}
+                          className="w-14 rounded-sm border border-slate-300 px-1.5 py-0.5 text-right text-xs"
+                        />
+                      </td>
+                      <td className="py-1 px-1.5 text-right">
+                        <input
+                          aria-label={`Rds点${i + 1} Tj_test`}
+                          type="number"
+                          step="5"
+                          value={r.tj_test_C ?? 25}
+                          onChange={(e) => updateRdsRow(i, 'tj_test_C', e.target.value)}
+                          className="w-14 rounded-sm border border-slate-300 px-1.5 py-0.5 text-right text-xs"
+                        />
+                      </td>
+                      <td className="py-1 px-1.5 text-right">
+                        <input
+                          aria-label={`Rds点${i + 1} Min`}
+                          type="number"
+                          step="0.05"
+                          value={r.min_mOhm ?? ''}
+                          placeholder="null"
+                          onChange={(e) => updateRdsRow(i, 'min_mOhm', e.target.value)}
+                          className="w-14 rounded-sm border border-slate-300 px-1.5 py-0.5 text-right text-xs"
+                        />
+                      </td>
+                      <td className="py-1 px-1.5 text-right">
                         <input
                           aria-label={`Rds点${i + 1} Typ`}
                           type="number"
                           step="0.05"
                           value={r.typ_mOhm ?? ''}
+                          placeholder="null"
                           onChange={(e) => updateRdsRow(i, 'typ_mOhm', e.target.value)}
-                          className="w-16 rounded-sm border border-slate-300 px-1.5 py-0.5 text-right text-xs"
+                          className="w-14 rounded-sm border border-slate-300 px-1.5 py-0.5 text-right text-xs"
                         />
                       </td>
-                      <td className="py-1 px-2 text-right">
+                      <td className="py-1 px-1.5 text-right">
                         <input
                           aria-label={`Rds点${i + 1} Max`}
                           type="number"
                           step="0.05"
                           value={r.max_mOhm ?? ''}
+                          placeholder="null"
                           onChange={(e) => updateRdsRow(i, 'max_mOhm', e.target.value)}
-                          className="w-16 rounded-sm border border-slate-300 px-1.5 py-0.5 text-right text-xs"
+                          className="w-14 rounded-sm border border-slate-300 px-1.5 py-0.5 text-right text-xs"
                         />
                       </td>
-                      <td className="py-1 px-2 text-center">
+                      <td className="py-1 px-1.5 text-center">
                         {mos.static_params.rds_on_table.length > 1 && (
                           <button
                             type="button"
@@ -739,6 +1061,53 @@ export function LibraryTab({
               </table>
             </div>
           </div>
+        </div>
+
+        {/* 提取审计与缺失字段详情 */}
+        <div className="rounded-md border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+          <div className="text-xs font-semibold text-slate-800">
+            规格书审计信息 (extraction_audit)
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="edit_source_pdf" className="text-[11px] font-medium text-slate-600">
+                来源规格书 PDF
+              </label>
+              <input
+                id="edit_source_pdf"
+                type="text"
+                value={mos.extraction_audit?.source_pdf_name || ''}
+                onChange={(e) => updateAudit({ source_pdf_name: e.target.value })}
+                placeholder="如 IAUC120N04S6L014-Datasheet.pdf"
+                className="rounded-sm border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-800 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <label htmlFor="edit_audit_notes" className="text-[11px] font-medium text-slate-600">
+                器件备注 (notes)
+              </label>
+              <input
+                id="edit_audit_notes"
+                type="text"
+                value={mos.extraction_audit?.notes || ''}
+                onChange={(e) => updateAudit({ notes: e.target.value })}
+                placeholder="规格书核对备注..."
+                className="rounded-sm border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+          </div>
+          {liveMissingFields.length > 0 && (
+            <div className="text-[11px] text-amber-900">
+              <span className="font-semibold">实时检出空缺参数：</span>
+              <span className="font-mono">{liveMissingFields.join(', ')}</span>
+            </div>
+          )}
+          {mos.extraction_audit?.missing_fields && mos.extraction_audit.missing_fields.length > 0 && (
+            <div className="text-[11px] text-slate-600">
+              <span className="font-semibold">JSON 声明缺失项 (missing_fields)：</span>
+              <span className="font-mono">{mos.extraction_audit.missing_fields.join(', ')}</span>
+            </div>
+          )}
         </div>
       </section>
     </div>

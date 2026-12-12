@@ -116,7 +116,9 @@ export function FormulaAuditSection({ mos, cfg, res }: FormulaAuditSectionProps)
         {showDuty && (
           <>
             <span aria-hidden="true">·</span>
-            <span>D={ch.dutyUsedPct}%</span>
+            <span>
+              指令D={ch.dutyUsedPct.toFixed(2)}% (有效 {ch.dutyEffPct.toFixed(2)}%)
+            </span>
           </>
         )}
         {showDeadTime && (
@@ -129,6 +131,22 @@ export function FormulaAuditSection({ mos, cfg, res }: FormulaAuditSectionProps)
         <span>Vgs_eff={ch.gd.vgsEff.toFixed(2)}V</span>
         <span aria-hidden="true">·</span>
         <span>Tj={ch.tj}°C</span>
+        {ch.pwmTimingStatus !== 'N/A' && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span
+              className={
+                ch.pwmTimingStatus === 'FAIL'
+                  ? 'text-red-700 font-semibold'
+                  : ch.pwmTimingStatus === 'WARN'
+                    ? 'text-amber-700 font-semibold'
+                    : 'text-emerald-700'
+              }
+            >
+              脉宽时序:{ch.pwmTimingStatus}
+            </span>
+          </>
+        )}
       </div>
 
       <div className="divide-y divide-slate-200">
